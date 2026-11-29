@@ -4,6 +4,7 @@ from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from datetime import date
 from sqlalchemy.orm import Session
+from sqlalchemy import inspect, text
 from .db import Base, engine, get_db, settings, SessionLocal
 from .models import Role, User, Document, AuditLog, Organization, Vehicle, Driver, DriverCard, Tachograph, Notification
 from .security import hash_password, current_user, require_permission
@@ -13,6 +14,20 @@ import uuid
 
 app = FastAPI(title=APP_NAME, version=APP_VERSION, description=f"AVTOPARK · версия {APP_VERSION}")
 Base.metadata.create_all(bind=engine)
+
+# Безопасные аддитивные изменения схемы для уже существующей БД версии 0.2.1.
+# Существующие строки и значения не удаляются и не пересоздаются.
+def ensure_compat_schema():
+    inspector = inspect(engine)
+    with engine.begin() as connection:
+        vehicle_columns = {column["name"] for column in inspector.get_columns("vehicles")}
+        if "vehicle_type" not in vehicle_columns:
+            connection.execute(text("ALTER TABLE vehicles ADD COLUMN vehicle_type VARCHAR(40) DEFAULT 'truck'"))
+        driver_columns = {column["name"] for column in inspector.get_columns("drivers")}
+        if "organization_id" not in driver_columns:
+            connection.execute(text("ALTER TABLE drivers ADD COLUMN organization_id INTEGER REFERENCES organizations(id)"))
+
+ensure_compat_schema()
 Path(settings.storage_dir).mkdir(parents=True, exist_ok=True)
 
 def bootstrap():
