@@ -2,11 +2,11 @@ from pathlib import Path
 from fastapi import FastAPI, Depends, UploadFile, File, HTTPException
 from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
-from datetime import date
+from datetime import date, datetime, timedelta
 from sqlalchemy.orm import Session
 from sqlalchemy import inspect, text
 from .db import Base, engine, get_db, settings, SessionLocal
-from .models import Role, User, Document, AuditLog, Organization, Vehicle, Driver, DriverCard, Tachograph, SkziBlock, Notification
+from .models import Role, User, Document, AuditLog, Organization, Vehicle, Driver, DriverCard, Tachograph, SkziBlock, Notification, WarningRule
 from .security import hash_password, current_user, require_permission
 from .routers import auth, core
 from .version import APP_NAME, APP_VERSION, VERSION_DATE
@@ -23,6 +23,20 @@ def ensure_compat_schema():
         vehicle_columns = {column["name"] for column in inspector.get_columns("vehicles")}
         if "vehicle_type" not in vehicle_columns:
             connection.execute(text("ALTER TABLE vehicles ADD COLUMN vehicle_type VARCHAR(40) DEFAULT 'truck'"))
+        notification_columns = {column["name"] for column in inspector.get_columns("notifications")}
+        additions = {
+            "entity_type": "VARCHAR(40)",
+            "entity_id": "INTEGER",
+            "due_date": "DATE",
+            "rule_id": "INTEGER",
+            "reminder_days": "INTEGER",
+            "assigned_to": "INTEGER",
+            "postpone_until": "DATE",
+            "is_hidden": "BOOLEAN NOT NULL DEFAULT FALSE",
+        }
+        for column_name, column_type in additions.items():
+            if column_name not in notification_columns:
+                connection.execute(text(f"ALTER TABLE notifications ADD COLUMN {column_name} {column_type}"))
         driver_columns = {column["name"] for column in inspector.get_columns("drivers")}
         if "organization_id" not in driver_columns:
             connection.execute(text("ALTER TABLE drivers ADD COLUMN organization_id INTEGER REFERENCES organizations(id)"))
