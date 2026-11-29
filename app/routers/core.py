@@ -16,6 +16,16 @@ def scoped_to_user(query, user: User, organization_column):
     return query.filter(organization_column.in_(user.organization_scope))
 
 
+def check_driver_access(user: User, driver: Driver):
+    if user.role.name == "Администратор":
+        return
+    if driver.organization_id is None:
+        if driver.created_by_user_id != user.id:
+            raise HTTPException(403, "Нет доступа к этому водителю")
+    else:
+        check_organization_access(user, driver.organization_id)
+
+
 def check_organization_access(user: User, organization_id: int | None):
     if user.role.name == "Администратор":
         return
@@ -65,14 +75,14 @@ def update_driver(item_id: int, data: DriverIn, db: Session = Depends(get_db), u
     obj = db.get(Driver, item_id)
     if not obj:
         raise HTTPException(404, "Водитель не найден")
-    if user.role.name != "Администратор" and obj.organization_id is None and obj.created_by_user_id != user.id:
-        raise HTTPException(403, "Нет доступа к этому водителю")
-    check_organization_access(user, obj.organization_id)
+    check_driver_access(user, obj)
     check_organization_access(user, data.organization_id)
     if data.organization_id is not None and not db.get(Organization, data.organization_id):
         raise HTTPException(400, "Организация не найдена")
     for key, value in data.model_dump().items():
         setattr(obj, key, value)
+    if obj.organization_id is None:
+        obj.created_by_user_id = user.id
     db.add(AuditLog(user_id=user.id, action="update", entity_type="driver", entity_id=obj.id))
     db.commit()
     db.refresh(obj)
@@ -148,7 +158,7 @@ def add_card(data: CardIn, db: Session = Depends(get_db), user: User = Depends(r
     driver = db.get(Driver, data.driver_id)
     if not driver:
         raise HTTPException(400, "Водитель не найден")
-    check_organization_access(user, driver.organization_id)
+    check_driver_access(user, driver)
     obj = DriverCard(**data.model_dump())
     db.add(obj)
     db.flush()
@@ -185,12 +195,8 @@ def update_card(item_id: int, data: CardIn, db: Session = Depends(get_db), user:
     if not new_driver:
         raise HTTPException(400, "Водитель не найден")
     if old_driver:
-        check_organization_access(user, old_driver.organization_id)
-        if user.role.name != "Администратор" and old_driver.organization_id is None and old_driver.created_by_user_id != user.id:
-            raise HTTPException(403, "Нет доступа к водителю")
-    check_organization_access(user, new_driver.organization_id)
-    if user.role.name != "Администратор" and new_driver.organization_id is None and new_driver.created_by_user_id != user.id:
-        raise HTTPException(403, "Нет доступа к водителю")
+        check_driver_access(user, old_driver)
+    check_driver_access(user, new_driver)
     for key, value in data.model_dump().items():
         setattr(obj, key, value)
     db.add(AuditLog(user_id=user.id, action="update", entity_type="driver_card", entity_id=obj.id))
