@@ -1,5 +1,5 @@
 from pathlib import Path
-from fastapi import FastAPI, Depends, UploadFile, File, HTTPException
+from fastapi import FastAPI, Depends, UploadFile, File, HTTPException, Body
 from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from datetime import date, datetime, timedelta
@@ -335,40 +335,146 @@ def list_documents(db: Session = Depends(get_db), user=Depends(require_permissio
 
 
 @app.get("/notifications")
-def list_notifications(
-    db: Session = Depends(get_db),
-    user=Depends(require_permission("settings", "view")),
-):
+def list_notifications(db: Session = Depends(get_db), user=Depends(current_user)):
+    today = date.today()
+    q = db.query(Notification).filter(Notification.is_hidden.is_(False))
     if user.role.name != "Администратор":
-        raise HTTPException(403, "Уведомления безопасности доступны только администратору")
-    items = (
-        db.query(Notification)
-        .filter(Notification.user_id == user.id)
-        .order_by(Notification.created_at.desc())
-        .limit(100)
-        .all()
-    )
+        q = q.filter(Notification.assigned_to == user.id)
+    q = q.filter((Notification.postpone_until.is_(None)) | (Notification.postpone_until < today))
+    items = q.order_by(Notification.created_at.desc()).limit(200).all()
     return [{
-        "id": item.id,
-        "title": item.title,
-        "message": item.message,
-        "category": item.category,
-        "is_read": item.is_read,
+        "id": item.id, "title": item.title, "message": item.message,
+        "category": item.category, "is_read": item.is_read,
         "created_at": item.created_at.isoformat(),
+        "due_date": item.due_date.isoformat() if item.due_date else None,
+        "entity_type": item.entity_type, "entity_id": item.entity_id,
+        "assigned_to": item.assigned_to,
     } for item in items]
 
 
 @app.post("/notifications/{notification_id}/read")
-def mark_notification_read(
-    notification_id: int,
-    db: Session = Depends(get_db),
-    user=Depends(require_permission("settings", "view")),
-):
-    if user.role.name != "Администратор":
-        raise HTTPException(403, "Уведомления безопасности доступны только администратору")
-    item = db.query(Notification).filter_by(id=notification_id, user_id=user.id).first()
-    if not item:
+def mark_notification_read(notification_id: int, db: Session = Depends(get_db), user=Depends(current_user)):
+    item = db.get(Notification, notification_id)
+    if not item or (user.role.name != "Администратор" and item.assigned_to != user.id):
         raise HTTPException(404, "Уведомление не найдено")
     item.is_read = True
     db.commit()
     return {"status": "ok"}
+
+
+@app.post("/notifications/{notification_id}/postpone")
+def postpone_notification(
+    notification_id: int,
+    days: int = Body(embed=True),
+    db: Session = Depends(get_db),
+    user=Depends(current_user),
+):
+    if user.role.name != "Администратор":
+        raise HTTPException(403, "Откладывать уведомления может только администратор")
+    if days < 1 or days > 365:
+        raise HTTPException(400, "Срок отсрочки должен быть от 1 до 365 дней")
+    item = db.get(Notification, notification_id)
+    if not item or item.is_hidden:
+        raise HTTPException(404, "Уведомление не найдено")
+    item.postpone_until = date.today() + timedelta(days=days)
+    item.is_read = True
+    db.commit()
+    return {"status": "ok", "postpone_until": item.postpone_until.isoformat()}
+
+
+@app.post("/notifications/{notification_id}/hide")
+def hide_notification(notification_id: int, db: Session = Depends(get_db), user=Depends(current_user)):
+    if user.role.name != "Администратор":
+        raise HTTPException(403, "Скрывать уведомления может только администратор")
+    item = db.get(Notification, notification_id)
+    if not item:
+        raise HTTPException(404, "Уведомление не найдено")
+    item.is_hidden = True
+    db.commit()
+    return {"status": "ok"}
+
+
+def require_admin(user):
+    if user.role.name != "Администратор":
+        raise HTTPException(403, "Доступно только администратору")
+
+
+@app.get("/warning-rules")
+def list_warning_rules(db: Session = Depends(get_db), user=Depends(current_user)):
+    require_admin(user)
+    rules = db.query(WarningRule).order_by(WarningRule.entity_type, WarningRule.days_before.desc()).all()
+    return [{
+        "id": r.id, "entity_type": r.entity_type, "days_before": r.days_before,
+        "repeat_every_days": r.repeat_every_days, "responsible_user_id": r.responsible_user_id,
+        "is_active": r.is_active,
+    } for r in rules]
+
+
+@app.get("/warning-users")
+def warning_users(db: Session = Depends(get_db), user=Depends(current_user)):
+    require_admin(user)
+    return [{"id": u.id, "full_name": u.full_name, "login": u.login}
+            for u in db.query(User).filter(User.is_active.is_(True)).order_by(User.full_name).all()]
+
+
+@app.post("/warning-rules")
+def create_warning_rule(data: dict = Body(...), db: Session = Depends(get_db), user=Depends(current_user)):
+    require_admin(user)
+    entity_type = str(data.get("entity_type", ""))
+    days_before = int(data.get("days_before", -1))
+    repeat_every_days = int(data.get("repeat_every_days", 7))
+    responsible_id = data.get("responsible_user_id")
+    if entity_type not in {"card", "tachograph", "skzi", "document"}:
+        raise HTTPException(400, "Неизвестный тип объекта")
+    if not 0 <= days_before <= 3650 or not 1 <= repeat_every_days <= 365:
+        raise HTTPException(400, "Проверьте срок предупреждения и интервал повторения")
+    if responsible_id is not None and not db.get(User, int(responsible_id)):
+        raise HTTPException(400, "Ответственный сотрудник не найден")
+    if db.query(WarningRule).filter_by(entity_type=entity_type, days_before=days_before).first():
+        raise HTTPException(409, "Для этого типа объекта и срока правило уже существует")
+    rule = WarningRule(entity_type=entity_type, days_before=days_before,
+                       repeat_every_days=repeat_every_days,
+                       responsible_user_id=int(responsible_id) if responsible_id else None,
+                       is_active=True)
+    db.add(rule)
+    db.commit()
+    db.refresh(rule)
+    return {"id": rule.id, "status": "created"}
+
+
+@app.put("/warning-rules/{rule_id}")
+def update_warning_rule(rule_id: int, data: dict = Body(...), db: Session = Depends(get_db), user=Depends(current_user)):
+    require_admin(user)
+    rule = db.get(WarningRule, rule_id)
+    if not rule:
+        raise HTTPException(404, "Правило не найдено")
+    if "days_before" in data:
+        value = int(data["days_before"])
+        if not 0 <= value <= 3650:
+            raise HTTPException(400, "Срок должен быть от 0 до 3650 дней")
+        rule.days_before = value
+    if "repeat_every_days" in data:
+        value = int(data["repeat_every_days"])
+        if not 1 <= value <= 365:
+            raise HTTPException(400, "Повторение должно быть от 1 до 365 дней")
+        rule.repeat_every_days = value
+    if "responsible_user_id" in data:
+        value = data["responsible_user_id"]
+        if value is not None and not db.get(User, int(value)):
+            raise HTTPException(400, "Ответственный сотрудник не найден")
+        rule.responsible_user_id = int(value) if value else None
+    if "is_active" in data:
+        rule.is_active = bool(data["is_active"])
+    db.commit()
+    return {"status": "ok"}
+
+
+@app.delete("/warning-rules/{rule_id}")
+def delete_warning_rule(rule_id: int, db: Session = Depends(get_db), user=Depends(current_user)):
+    require_admin(user)
+    rule = db.get(WarningRule, rule_id)
+    if not rule:
+        raise HTTPException(404, "Правило не найдено")
+    db.delete(rule)
+    db.commit()
+    return {"status": "deleted"}
