@@ -210,6 +210,12 @@ def dashboard(db: Session = Depends(get_db), user=Depends(require_permission("da
     deadlines = []
     attention = []
 
+    for driver in driver_query.all():
+        if driver.license_expires_at:
+            days = (driver.license_expires_at - today).days
+            if -3650 <= days <= 60:
+                deadlines.append({"name": driver.full_name, "type": "Водительское удостоверение", "date": driver.license_expires_at.isoformat(), "days": days})
+
     for card in cards:
         if card.expires_at:
             days = (card.expires_at - today).days
