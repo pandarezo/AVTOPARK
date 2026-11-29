@@ -331,7 +331,8 @@ def notification_is_accessible(db: Session, notification: Notification, user) ->
     if notification.assigned_to != user.id or not notification.entity_type or notification.entity_id is None:
         return False
     if notification.entity_type == "document":
-        return document_is_accessible(db, "document", notification.entity_id, user)
+        doc = db.get(Document, notification.entity_id)
+        return bool(doc and document_is_accessible(db, doc.entity_type, doc.entity_id, user))
     if notification.entity_type == "card":
         item = db.get(DriverCard, notification.entity_id)
         driver = db.get(Driver, item.driver_id) if item else None
