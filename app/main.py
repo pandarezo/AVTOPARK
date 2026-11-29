@@ -410,7 +410,7 @@ def notification_is_accessible(db: Session, notification: Notification, user) ->
     if notification.entity_type == "card":
         item = db.get(DriverCard, notification.entity_id)
         driver = db.get(Driver, item.driver_id) if item else None
-        return bool(driver and driver.organization_id in (user.organization_scope or []))
+        return bool(driver and (driver.organization_id in (user.organization_scope or []) or (driver.organization_id is None and driver.created_by_user_id == user.id)))
     if notification.entity_type == "tachograph":
         item = db.get(Tachograph, notification.entity_id)
         vehicle = db.get(Vehicle, item.vehicle_id) if item and item.vehicle_id else None
