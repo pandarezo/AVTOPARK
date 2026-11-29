@@ -34,6 +34,7 @@ class Vehicle(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     plate_number: Mapped[str] = mapped_column(String(20), unique=True, index=True)
     make_model: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    vehicle_type: Mapped[str] = mapped_column(String(40), default="truck")
     vin: Mapped[str | None] = mapped_column(String(40), nullable=True)
     organization_id: Mapped[int] = mapped_column(ForeignKey("organizations.id"), index=True)
     note: Mapped[str | None] = mapped_column(Text, nullable=True)
@@ -46,6 +47,8 @@ class Driver(Base):
     full_name: Mapped[str] = mapped_column(String(255), index=True)
     phone: Mapped[str | None] = mapped_column(String(40), nullable=True)
     license_number: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    organization_id: Mapped[int | None] = mapped_column(ForeignKey("organizations.id"), nullable=True, index=True)
+    organization: Mapped[Organization | None] = relationship()
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
     note: Mapped[str | None] = mapped_column(Text, nullable=True)
 
