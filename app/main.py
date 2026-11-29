@@ -1,6 +1,6 @@
 from pathlib import Path
 from fastapi import FastAPI, Depends, UploadFile, File, HTTPException, Body
-from fastapi.responses import FileResponse, HTMLResponse
+from fastapi.responses import FileResponse, HTMLResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from datetime import date, datetime, timedelta
 from sqlalchemy.orm import Session
@@ -12,6 +12,10 @@ from .routers import auth, core
 from .version import APP_NAME, APP_VERSION, VERSION_DATE
 from .ocr import recognize_license
 import uuid
+import json
+import queue
+import threading
+from .backup_restore import create_archive, inspect_archive, restore_archive
 
 app = FastAPI(title=APP_NAME, version=APP_VERSION, description=f"AVTOPARK · версия {APP_VERSION}")
 Base.metadata.create_all(bind=engine)
@@ -329,6 +333,82 @@ async def recognize_driver_license(driver_id: int, file: UploadFile = File(...),
         result = recognize_license(content, suffix)
     except Exception as exc:
         raise HTTPException(422, "Не удалось распознать файл. Проверьте формат и качество скана.") from exc
+    return result
+
+
+@app.post("/drivers/{driver_id}/license/recognize-stream")
+async def recognize_driver_license_stream(driver_id: int, file: UploadFile = File(...),
+                                          db: Session = Depends(get_db),
+                                          user=Depends(require_permission("drivers", "update"))):
+    driver = db.get(Driver, driver_id)
+    if not driver:
+        raise HTTPException(404, "Водитель не найден")
+    if driver.organization_id is not None:
+        if user.role.name != "Администратор" and driver.organization_id not in (user.organization_scope or []):
+            raise HTTPException(403, "Нет доступа к этому водителю")
+    elif user.role.name != "Администратор" and driver.created_by_user_id != user.id:
+        raise HTTPException(403, "Нет доступа к этому водителю")
+    suffix = Path(file.filename or "").suffix.lower()
+    if suffix not in {".pdf", ".jpg", ".jpeg", ".png", ".heic", ".heif"}:
+        raise HTTPException(400, "Поддерживаются PDF, JPG, JPEG, PNG, HEIC и HEIF")
+    content = await file.read(settings.max_upload_mb * 1024 * 1024 + 1)
+    if len(content) > settings.max_upload_mb * 1024 * 1024:
+        raise HTTPException(413, "Файл превышает допустимый размер")
+    events = queue.Queue()
+    def worker():
+        try:
+            result = recognize_license(content, suffix, progress_callback=lambda item: events.put(("progress", item)))
+            events.put(("result", result))
+        except Exception:
+            events.put(("error", {"message": "Не удалось распознать файл. Проверьте формат и качество скана."}))
+        finally:
+            events.put((None, None))
+    def stream():
+        thread = threading.Thread(target=worker, daemon=True)
+        thread.start()
+        while True:
+            kind, payload = events.get()
+            if kind is None:
+                break
+            yield f"event: {kind}\ndata: {json.dumps(payload, ensure_ascii=False)}\n\n"
+        thread.join()
+    return StreamingResponse(stream(), media_type="text/event-stream",
+                             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+
+
+@app.get("/admin/data-export")
+def export_business_data(db: Session = Depends(get_db), user=Depends(require_permission("settings", "export"))):
+    payload = create_archive(db, settings.storage_dir)
+    filename = f"avtopark_export_{datetime.utcnow():%Y%m%d_%H%M%S}.zip"
+    return StreamingResponse(iter([payload]), media_type="application/zip",
+                              headers={"Content-Disposition": f'attachment; filename="{filename}"'})
+
+
+@app.post("/admin/data-import/inspect")
+async def inspect_business_data(file: UploadFile = File(...),
+                                user=Depends(require_permission("settings", "import"))):
+    payload = await file.read(512 * 1024 * 1024 + 1)
+    if len(payload) > 512 * 1024 * 1024:
+        raise HTTPException(413, "Архив превышает допустимый размер 512 МБ")
+    try:
+        info = inspect_archive(payload)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+    return {"counts": info["counts"], "file_count": info["file_count"],
+            "created_at": info["manifest"].get("created_at"), "format_version": info["manifest"].get("format_version")}
+
+
+@app.post("/admin/data-import")
+async def import_business_data(file: UploadFile = File(...), mode: str = "append",
+                               db: Session = Depends(get_db),
+                               user=Depends(require_permission("settings", "import"))):
+    payload = await file.read(512 * 1024 * 1024 + 1)
+    if len(payload) > 512 * 1024 * 1024:
+        raise HTTPException(413, "Архив превышает допустимый размер 512 МБ")
+    try:
+        result = restore_archive(db, payload, settings.storage_dir, user.id, mode)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
     return result
 
 
