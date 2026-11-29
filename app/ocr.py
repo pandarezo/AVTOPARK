@@ -37,8 +37,8 @@ def _parse_license(text: str):
         series = match.group(1) + " " + match.group(2)
         number = match.group(3)
     else:
-        # Some scans place the four series digits and six number digits on separate lines.
-        match = re.search(r"(?<!\d)(\d{4})\D{1,20}(\d{6})(?!\d)", normalized)
+        # OCR may separate the four series digits from the six-digit number with line breaks.
+        match = re.search(r"(?<!\d)(\d{4})\D{1,30}(\d{6})(?!\d)", normalized)
         if match:
             series = match.group(1)[:2] + " " + match.group(1)[2:]
             number = match.group(2)
