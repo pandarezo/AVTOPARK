@@ -18,6 +18,7 @@ class OrganizationOut(OrganizationIn):
 class VehicleIn(BaseModel):
     plate_number: str
     make_model: str | None = None
+    vehicle_type: str = "truck"
     vin: str | None = None
     organization_id: int
     note: str | None = None
@@ -31,6 +32,7 @@ class DriverIn(BaseModel):
     full_name: str
     phone: str | None = None
     license_number: str | None = None
+    organization_id: int | None = None
     note: str | None = None
 
 class DriverOut(DriverIn):
@@ -49,3 +51,20 @@ class TachographIn(BaseModel):
     model: str | None = None
     calibration_due: date | None = None
     vehicle_id: int | None = None
+
+
+class SkziBlockIn(BaseModel):
+    tachograph_id: int
+    serial_number: str
+    installed_at: date | None = None
+    expires_at: date | None = None
+
+
+class SkziFailureIn(BaseModel):
+    failure_date: date
+    failure_reason: str
+
+
+class SkziResolveIn(BaseModel):
+    resolution_note: str
+    replaced: bool = False

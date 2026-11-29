@@ -1,0 +1,34 @@
+name: AVTOPARK validation
+
+on:
+  push:
+    branches: [main, "feature/**"]
+  pull_request:
+    branches: [main]
+
+jobs:
+  syntax:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Install Python dependencies
+        run: pip install -r requirements.txt
+      - name: Check Python syntax
+        run: python -m compileall -q app
+      - name: Import application and initialize temporary SQLite database
+        env:
+          DATABASE_URL: sqlite:///./ci-test.db
+          JWT_SECRET: ci-only-secret-not-for-production
+          BOOTSTRAP_ADMIN_PASSWORD: CI-only-Password-123!
+        run: python -c "from app.main import app; print('AVTOPARK startup OK:', app.version)"
+      - name: Check JavaScript syntax
+        run: node --check app/static/app.js

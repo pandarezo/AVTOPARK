@@ -1,5 +1,5 @@
 from datetime import datetime, date
-from sqlalchemy import String, Integer, Boolean, Date, DateTime, ForeignKey, Text, JSON
+from sqlalchemy import String, Integer, Boolean, Date, DateTime, ForeignKey, Text, JSON, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from .db import Base
 
@@ -34,6 +34,7 @@ class Vehicle(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     plate_number: Mapped[str] = mapped_column(String(20), unique=True, index=True)
     make_model: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    vehicle_type: Mapped[str] = mapped_column(String(40), default="truck")
     vin: Mapped[str | None] = mapped_column(String(40), nullable=True)
     organization_id: Mapped[int] = mapped_column(ForeignKey("organizations.id"), index=True)
     note: Mapped[str | None] = mapped_column(Text, nullable=True)
@@ -46,6 +47,8 @@ class Driver(Base):
     full_name: Mapped[str] = mapped_column(String(255), index=True)
     phone: Mapped[str | None] = mapped_column(String(40), nullable=True)
     license_number: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    organization_id: Mapped[int | None] = mapped_column(ForeignKey("organizations.id"), nullable=True, index=True)
+    organization: Mapped[Organization | None] = relationship()
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
     note: Mapped[str | None] = mapped_column(Text, nullable=True)
 
@@ -92,3 +95,61 @@ class AuditLog(Base):
     entity_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
     details: Mapped[dict] = mapped_column(JSON, default=dict)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+
+class LoginSecurity(Base):
+    __tablename__ = "login_security"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    login: Mapped[str] = mapped_column(String(120), unique=True, index=True)
+    ip_address: Mapped[str] = mapped_column(String(64))
+    failed_attempts: Mapped[int] = mapped_column(Integer, default=0)
+    window_started_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    locked_until: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    notification_sent: Mapped[bool] = mapped_column(Boolean, default=False)
+
+
+class Notification(Base):
+    __tablename__ = "notifications"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    title: Mapped[str] = mapped_column(String(255))
+    message: Mapped[str] = mapped_column(Text)
+    category: Mapped[str] = mapped_column(String(40), default="system")
+    is_read: Mapped[bool] = mapped_column(Boolean, default=False)
+    entity_type: Mapped[str | None] = mapped_column(String(40), nullable=True, index=True)
+    entity_id: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
+    due_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    rule_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    reminder_days: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    assigned_to: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
+    postpone_until: Mapped[date | None] = mapped_column(Date, nullable=True)
+    is_hidden: Mapped[bool] = mapped_column(Boolean, default=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+
+class SkziBlock(Base):
+    __tablename__ = "skzi_blocks"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    tachograph_id: Mapped[int] = mapped_column(ForeignKey("tachographs.id"), index=True)
+    serial_number: Mapped[str] = mapped_column(String(100), unique=True)
+    installed_at: Mapped[date | None] = mapped_column(Date, nullable=True)
+    expires_at: Mapped[date | None] = mapped_column(Date, nullable=True, index=True)
+    status: Mapped[str] = mapped_column(String(30), default="active")
+    failure_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    failure_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    resolved_at: Mapped[date | None] = mapped_column(Date, nullable=True)
+    resolution_note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    tachograph: Mapped[Tachograph] = relationship()
+
+
+class WarningRule(Base):
+    __tablename__ = "warning_rules"
+    __table_args__ = (UniqueConstraint("entity_type", "days_before", name="uq_warning_rule_type_days"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    entity_type: Mapped[str] = mapped_column(String(40), index=True)
+    days_before: Mapped[int] = mapped_column(Integer)
+    repeat_every_days: Mapped[int] = mapped_column(Integer, default=7)
+    responsible_user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+    responsible_user: Mapped[User | None] = relationship()
