@@ -1,8 +1,8 @@
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 from ..db import get_db
-from ..models import Organization, Vehicle, Driver, DriverCard, Tachograph, AuditLog, User
-from ..schemas import OrganizationIn, OrganizationOut, VehicleIn, VehicleOut, DriverIn, DriverOut, CardIn, TachographIn
+from ..models import Organization, Vehicle, Driver, DriverCard, Tachograph, SkziBlock, Notification, AuditLog, User
+from ..schemas import OrganizationIn, OrganizationOut, VehicleIn, VehicleOut, DriverIn, DriverOut, CardIn, TachographIn, SkziBlockIn, SkziFailureIn, SkziResolveIn
 from ..security import require_permission
 
 router = APIRouter(tags=["Справочники"])
@@ -134,3 +134,94 @@ def tachographs(db: Session = Depends(get_db), user: User = Depends(require_perm
             return []
         q = q.filter(Vehicle.organization_id.in_(user.organization_scope))
     return q.order_by(Tachograph.calibration_due).all()
+
+
+def check_tachograph_access(db: Session, user: User, tachograph_id: int):
+    tachograph = db.get(Tachograph, tachograph_id)
+    if not tachograph:
+        raise HTTPException(404, "Тахограф не найден")
+    vehicle = db.get(Vehicle, tachograph.vehicle_id) if tachograph.vehicle_id else None
+    if user.role.name != "Администратор":
+        if not vehicle:
+            raise HTTPException(403, "У тахографа не указан автомобиль")
+        check_organization_access(user, vehicle.organization_id)
+    return tachograph
+
+
+def check_skzi_access(db: Session, user: User, block: SkziBlock):
+    check_tachograph_access(db, user, block.tachograph_id)
+
+
+@router.get("/skzi")
+def skzi_blocks(db: Session = Depends(get_db), user: User = Depends(require_permission("tachographs", "view"))):
+    q = db.query(SkziBlock).join(Tachograph, Tachograph.id == SkziBlock.tachograph_id).outerjoin(
+        Vehicle, Vehicle.id == Tachograph.vehicle_id
+    )
+    if user.role.name != "Администратор":
+        if not user.organization_scope:
+            return []
+        q = q.filter(Vehicle.organization_id.in_(user.organization_scope))
+    return q.order_by(SkziBlock.expires_at).all()
+
+
+@router.post("/skzi")
+def add_skzi_block(data: SkziBlockIn, db: Session = Depends(get_db), user: User = Depends(require_permission("tachographs", "create"))):
+    check_tachograph_access(db, user, data.tachograph_id)
+    block = SkziBlock(**data.model_dump())
+    db.add(block)
+    db.flush()
+    db.add(AuditLog(user_id=user.id, action="create", entity_type="skzi_block", entity_id=block.id))
+    db.commit()
+    return {"id": block.id, "status": "created"}
+
+
+@router.post("/skzi/{block_id}/failure")
+def report_skzi_failure(
+    block_id: int,
+    data: SkziFailureIn,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_permission("tachographs", "update")),
+):
+    block = db.get(SkziBlock, block_id)
+    if not block:
+        raise HTTPException(404, "Блок СКЗИ не найден")
+    check_skzi_access(db, user, block)
+    if block.status in {"replaced", "resolved"}:
+        raise HTTPException(400, "Для завершённой записи нельзя повторно регистрировать неисправность")
+    block.status = "faulty"
+    block.failure_date = data.failure_date
+    block.failure_reason = data.failure_reason.strip()
+    admins = db.query(User).join(User.role).filter(
+        User.is_active.is_(True), User.role.has(name="Администратор")
+    ).all()
+    for admin in admins:
+        db.add(Notification(
+            user_id=admin.id,
+            title="Неисправность блока СКЗИ",
+            message=f"Блок СКЗИ {block.serial_number}: {block.failure_reason}",
+            category="maintenance",
+        ))
+    db.add(AuditLog(user_id=user.id, action="report_failure", entity_type="skzi_block", entity_id=block.id))
+    db.commit()
+    return {"id": block.id, "status": block.status}
+
+
+@router.post("/skzi/{block_id}/resolve")
+def resolve_skzi_issue(
+    block_id: int,
+    data: SkziResolveIn,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_permission("tachographs", "update")),
+):
+    block = db.get(SkziBlock, block_id)
+    if not block:
+        raise HTTPException(404, "Блок СКЗИ не найден")
+    check_skzi_access(db, user, block)
+    if block.status != "faulty":
+        raise HTTPException(400, "У блока нет открытой неисправности")
+    block.status = "replaced" if data.replaced else "resolved"
+    block.resolved_at = date.today()
+    block.resolution_note = data.resolution_note.strip()
+    db.add(AuditLog(user_id=user.id, action="resolve_failure", entity_type="skzi_block", entity_id=block.id))
+    db.commit()
+    return {"id": block.id, "status": block.status, "resolved_at": block.resolved_at.isoformat()}
