@@ -187,6 +187,13 @@ def restore_archive(db: Session, payload: bytes, storage_dir: str | Path, user_i
                     row["responsible_user_id"] = None
                 if table == "documents":
                     row["uploaded_by"] = user_id
+                    entity_table = {"vehicle": "vehicles", "driver": "drivers", "card": "driver_cards",
+                                    "tachograph": "tachographs"}.get(row.get("entity_type"))
+                    if entity_table and row.get("entity_id") is not None:
+                        mapped_entity_id = id_maps[entity_table].get(int(row["entity_id"]))
+                        if mapped_entity_id is None:
+                            raise ValueError(f"Невозможно восстановить связь документа с объектом {row.get('entity_type')}")
+                        row["entity_id"] = mapped_entity_id
                     old_name = row.get("stored_name")
                     safe_name = Path(str(old_name or "")).name
                     if not safe_name or safe_name != old_name:
