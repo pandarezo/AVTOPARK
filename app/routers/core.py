@@ -278,6 +278,23 @@ def add_skzi_block(data: SkziBlockIn, db: Session = Depends(get_db), user: User 
     return {"id": block.id, "status": "created"}
 
 
+
+@router.put("/skzi/{block_id}")
+def update_skzi_block(block_id: int, data: SkziBlockIn, db: Session = Depends(get_db),
+                      user: User = Depends(require_permission("tachographs", "update"))):
+    block = db.get(SkziBlock, block_id)
+    if not block:
+        raise HTTPException(404, "Блок СКЗИ не найден")
+    check_skzi_access(db, user, block)
+    check_tachograph_access(db, user, data.tachograph_id)
+    for key, value in data.model_dump().items():
+        setattr(block, key, value)
+    db.add(AuditLog(user_id=user.id, action="update", entity_type="skzi_block", entity_id=block.id))
+    db.commit()
+    db.refresh(block)
+    return {"id": block.id, "status": block.status}
+
+
 @router.post("/skzi/{block_id}/failure")
 def report_skzi_failure(
     block_id: int,
