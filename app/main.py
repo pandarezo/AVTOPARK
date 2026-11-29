@@ -370,7 +370,7 @@ async def recognize_driver_license_stream(driver_id: int, file: UploadFile = Fil
             kind, payload = events.get()
             if kind is None:
                 break
-            yield f"event: {kind}\\ndata: {json.dumps(payload, ensure_ascii=False)}\\n\\n"
+            yield f"event: {kind}\ndata: {json.dumps(payload, ensure_ascii=False)}\n\n"
         thread.join()
     return StreamingResponse(stream(), media_type="text/event-stream",
                              headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
