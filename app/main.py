@@ -74,26 +74,81 @@ def who_am_i(user=Depends(current_user)):
 
 @app.get("/dashboard")
 def dashboard(db: Session = Depends(get_db), user=Depends(require_permission("dashboard", "view"))):
-    def scoped(q):
-        if user.role.name != "Администратор" and user.organization_scope:
-            return q.filter(Vehicle.organization_id.in_(user.organization_scope))
-        return q
-    vehicles = scoped(db.query(Vehicle)).all()
-    vehicle_ids = [v.id for v in vehicles]
-    deadlines = []
     today = date.today()
-    for c in db.query(DriverCard).filter(DriverCard.expires_at != None).all():
-        days = (c.expires_at - today).days
-        if -3650 <= days <= 60:
-            d = db.get(Driver, c.driver_id)
-            deadlines.append({"name": d.full_name if d else f"Карта #{c.id}", "type": "Карта водителя", "date": c.expires_at.isoformat(), "days": days})
-    for t in db.query(Tachograph).filter(Tachograph.calibration_due != None).all():
-        days = (t.calibration_due - today).days
-        if -3650 <= days <= 60 and (t.vehicle_id is None or t.vehicle_id in vehicle_ids):
-            v = db.get(Vehicle, t.vehicle_id) if t.vehicle_id else None
-            deadlines.append({"name": v.plate_number if v else t.serial_number, "type": "Поверка тахографа", "date": t.calibration_due.isoformat(), "days": days})
-    deadlines.sort(key=lambda x: x["days"])
-    return {"vehicles": len(vehicles), "drivers": db.query(Driver).count(), "cards": db.query(DriverCard).count(), "tachographs": db.query(Tachograph).count(), "deadlines": deadlines}
+    scope = user.organization_scope or []
+    is_admin = user.role.name == "Администратор"
+
+    vehicle_query = db.query(Vehicle)
+    driver_query = db.query(Driver)
+    card_query = db.query(DriverCard).join(Driver, Driver.id == DriverCard.driver_id)
+    tachograph_query = db.query(Tachograph).outerjoin(Vehicle, Vehicle.id == Tachograph.vehicle_id)
+
+    if not is_admin:
+        if not scope:
+            vehicle_query = vehicle_query.filter(False)
+            driver_query = driver_query.filter(False)
+            card_query = card_query.filter(False)
+            tachograph_query = tachograph_query.filter(False)
+        else:
+            vehicle_query = vehicle_query.filter(Vehicle.organization_id.in_(scope))
+            driver_query = driver_query.filter(Driver.organization_id.in_(scope))
+            card_query = card_query.filter(Driver.organization_id.in_(scope))
+            tachograph_query = tachograph_query.filter(Vehicle.organization_id.in_(scope))
+
+    vehicles = vehicle_query.all()
+    drivers_count = driver_query.count()
+    cards = card_query.all()
+    tachographs = tachograph_query.all()
+    deadlines = []
+    attention = []
+
+    for card in cards:
+        if card.expires_at:
+            days = (card.expires_at - today).days
+            if -3650 <= days <= 60:
+                driver = db.get(Driver, card.driver_id)
+                deadlines.append({"name": driver.full_name if driver else f"Карта #{card.id}", "type": "Карта водителя", "date": card.expires_at.isoformat(), "days": days})
+
+    for tachograph in tachographs:
+        if tachograph.calibration_due:
+            days = (tachograph.calibration_due - today).days
+            if -3650 <= days <= 60:
+                vehicle = db.get(Vehicle, tachograph.vehicle_id) if tachograph.vehicle_id else None
+                deadlines.append({"name": vehicle.plate_number if vehicle else tachograph.serial_number, "type": "Поверка тахографа", "date": tachograph.calibration_due.isoformat(), "days": days})
+
+    skzi_query = db.query(SkziBlock).join(Tachograph, Tachograph.id == SkziBlock.tachograph_id).outerjoin(
+        Vehicle, Vehicle.id == Tachograph.vehicle_id
+    )
+    if not is_admin:
+        skzi_query = skzi_query.filter(Vehicle.organization_id.in_(scope)) if scope else skzi_query.filter(False)
+    for block in skzi_query.all():
+        if block.status == "faulty":
+            attention.append({
+                "name": block.serial_number,
+                "type": "Блок СКЗИ",
+                "message": block.failure_reason or "Зарегистрирована неисправность",
+            })
+        if block.expires_at:
+            days = (block.expires_at - today).days
+            if -3650 <= days <= 60:
+                tachograph = db.get(Tachograph, block.tachograph_id)
+                vehicle = db.get(Vehicle, tachograph.vehicle_id) if tachograph and tachograph.vehicle_id else None
+                deadlines.append({
+                    "name": vehicle.plate_number if vehicle else block.serial_number,
+                    "type": "Срок действия блока СКЗИ",
+                    "date": block.expires_at.isoformat(),
+                    "days": days,
+                })
+
+    deadlines.sort(key=lambda item: item["days"])
+    return {
+        "vehicles": len(vehicles),
+        "drivers": drivers_count,
+        "cards": len(cards),
+        "tachographs": len(tachographs),
+        "deadlines": deadlines,
+        "attention": attention,
+    }
 
 @app.get("/")
 def root():
