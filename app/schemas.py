@@ -32,6 +32,8 @@ class DriverIn(BaseModel):
     full_name: str
     phone: str | None = None
     license_number: str | None = None
+    license_series: str | None = None
+    license_expires_at: date | None = None
     organization_id: int | None = None
     note: str | None = None
 
