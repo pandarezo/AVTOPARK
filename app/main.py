@@ -164,26 +164,30 @@ def health():
 
 
 def document_is_accessible(db: Session, entity_type: str, entity_id: int, user) -> bool:
-    if user.role.name == "Администратор":
-        return True
-    scope = user.organization_scope or []
-    if not scope:
-        return False
+    organization_id = None
     if entity_type == "vehicle":
         entity = db.get(Vehicle, entity_id)
-        return bool(entity and entity.organization_id in scope)
-    if entity_type == "driver":
+        organization_id = entity.organization_id if entity else None
+    elif entity_type == "driver":
         entity = db.get(Driver, entity_id)
-        return bool(entity and entity.organization_id in scope)
-    if entity_type == "card":
+        organization_id = entity.organization_id if entity else None
+    elif entity_type == "card":
         entity = db.get(DriverCard, entity_id)
         driver = db.get(Driver, entity.driver_id) if entity else None
-        return bool(driver and driver.organization_id in scope)
-    if entity_type == "tachograph":
+        organization_id = driver.organization_id if driver else None
+    elif entity_type == "tachograph":
         entity = db.get(Tachograph, entity_id)
         vehicle = db.get(Vehicle, entity.vehicle_id) if entity and entity.vehicle_id else None
-        return bool(vehicle and vehicle.organization_id in scope)
-    return False
+        organization_id = vehicle.organization_id if vehicle else None
+    else:
+        return False
+
+    if organization_id is None:
+        return user.role.name == "Администратор"
+    if user.role.name == "Администратор":
+        return True
+    return organization_id in (user.organization_scope or [])
+
 
 @app.post("/documents", dependencies=[Depends(require_permission("documents","create"))])
 async def upload_document(entity_type: str, entity_id: int, title: str,
@@ -194,7 +198,7 @@ async def upload_document(entity_type: str, entity_id: int, title: str,
     allowed = {"application/pdf","image/jpeg","image/png"}
     if file.content_type not in allowed:
         raise HTTPException(400, "Разрешены только PDF, JPG и PNG")
-    content = await file.read()
+    content = await file.read(settings.max_upload_mb * 1024 * 1024 + 1)
     if len(content) > settings.max_upload_mb * 1024 * 1024:
         raise HTTPException(413, "Файл превышает допустимый размер")
     suffix = {"application/pdf":".pdf","image/jpeg":".jpg","image/png":".png"}[file.content_type]
