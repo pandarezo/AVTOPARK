@@ -107,10 +107,35 @@ def api_info():
 def health():
     return {"status":"ok"}
 
+
+def document_is_accessible(db: Session, entity_type: str, entity_id: int, user) -> bool:
+    if user.role.name == "Администратор":
+        return True
+    scope = user.organization_scope or []
+    if not scope:
+        return False
+    if entity_type == "vehicle":
+        entity = db.get(Vehicle, entity_id)
+        return bool(entity and entity.organization_id in scope)
+    if entity_type == "driver":
+        entity = db.get(Driver, entity_id)
+        return bool(entity and entity.organization_id in scope)
+    if entity_type == "card":
+        entity = db.get(DriverCard, entity_id)
+        driver = db.get(Driver, entity.driver_id) if entity else None
+        return bool(driver and driver.organization_id in scope)
+    if entity_type == "tachograph":
+        entity = db.get(Tachograph, entity_id)
+        vehicle = db.get(Vehicle, entity.vehicle_id) if entity and entity.vehicle_id else None
+        return bool(vehicle and vehicle.organization_id in scope)
+    return False
+
 @app.post("/documents", dependencies=[Depends(require_permission("documents","create"))])
 async def upload_document(entity_type: str, entity_id: int, title: str,
                           file: UploadFile = File(...), db: Session = Depends(get_db),
                           user=Depends(current_user)):
+    if not document_is_accessible(db, entity_type, entity_id, user):
+        raise HTTPException(403, "Нет доступа к объекту, к которому прикрепляется документ")
     allowed = {"application/pdf","image/jpeg","image/png"}
     if file.content_type not in allowed:
         raise HTTPException(400, "Разрешены только PDF, JPG и PNG")
@@ -133,6 +158,8 @@ def download_document(document_id: int, db: Session = Depends(get_db),
                       user=Depends(require_permission("documents","download"))):
     doc = db.get(Document, document_id)
     if not doc: raise HTTPException(404, "Документ не найден")
+    if not document_is_accessible(db, doc.entity_type, doc.entity_id, user):
+        raise HTTPException(403, "Нет доступа к этому документу")
     path = Path(settings.storage_dir, doc.stored_name)
     if not path.is_file(): raise HTTPException(404, "Файл отсутствует в хранилище")
     return FileResponse(path, media_type=doc.mime_type, filename=doc.original_name)
@@ -140,6 +167,7 @@ def download_document(document_id: int, db: Session = Depends(get_db),
 @app.get("/documents")
 def list_documents(db: Session = Depends(get_db), user=Depends(require_permission("documents", "view"))):
     docs = db.query(Document).order_by(Document.created_at.desc()).all()
+    docs = [d for d in docs if document_is_accessible(db, d.entity_type, d.entity_id, user)]
     return [{"id": d.id, "title": d.title, "original_name": d.original_name, "entity_type": d.entity_type, "entity_id": d.entity_id, "created_at": d.created_at.isoformat()} for d in docs]
 
 
