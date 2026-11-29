@@ -1,5 +1,5 @@
 from datetime import datetime, date
-from sqlalchemy import String, Integer, Boolean, Date, DateTime, ForeignKey, Text, JSON
+from sqlalchemy import String, Integer, Boolean, Date, DateTime, ForeignKey, Text, JSON, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from .db import Base
 
@@ -117,6 +117,14 @@ class Notification(Base):
     message: Mapped[str] = mapped_column(Text)
     category: Mapped[str] = mapped_column(String(40), default="system")
     is_read: Mapped[bool] = mapped_column(Boolean, default=False)
+    entity_type: Mapped[str | None] = mapped_column(String(40), nullable=True, index=True)
+    entity_id: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
+    due_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    rule_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    reminder_days: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    assigned_to: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
+    postpone_until: Mapped[date | None] = mapped_column(Date, nullable=True)
+    is_hidden: Mapped[bool] = mapped_column(Boolean, default=False)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
 
 
@@ -133,3 +141,15 @@ class SkziBlock(Base):
     resolved_at: Mapped[date | None] = mapped_column(Date, nullable=True)
     resolution_note: Mapped[str | None] = mapped_column(Text, nullable=True)
     tachograph: Mapped[Tachograph] = relationship()
+
+
+class WarningRule(Base):
+    __tablename__ = "warning_rules"
+    __table_args__ = (UniqueConstraint("entity_type", "days_before", name="uq_warning_rule_type_days"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    entity_type: Mapped[str] = mapped_column(String(40), index=True)
+    days_before: Mapped[int] = mapped_column(Integer)
+    repeat_every_days: Mapped[int] = mapped_column(Integer, default=7)
+    responsible_user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+    responsible_user: Mapped[User | None] = relationship()
