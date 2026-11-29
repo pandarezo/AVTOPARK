@@ -21,7 +21,7 @@ def login(
 
     security = (
         db.query(LoginSecurity)
-        .filter_by(login=login_name.lower(), ip_address=ip_address)
+        .filter_by(login=login_name.lower())
         .with_for_update()
         .first()
     )
@@ -51,6 +51,7 @@ def login(
             db.add(security)
             db.flush()
 
+        security.ip_address = ip_address
         security.failed_attempts += 1
 
         if security.failed_attempts >= 3 and not security.notification_sent:
