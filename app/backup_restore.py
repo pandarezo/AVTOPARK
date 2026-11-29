@@ -62,10 +62,11 @@ def create_archive(db: Session, storage_dir: str | Path) -> bytes:
             elif model is Document:
                 row["uploaded_by"] = None
                 path = storage / obj.stored_name
-                if path.is_file():
-                    archive_path = f"files/{obj.stored_name}"
-                    files[archive_path] = path.read_bytes()
-                    manifest["files"].append(archive_path)
+                if not path.is_file():
+                    raise ValueError(f"Файл документа отсутствует в хранилище: {obj.stored_name}")
+                archive_path = f"files/{obj.stored_name}"
+                files[archive_path] = path.read_bytes()
+                manifest["files"].append(archive_path)
             rows.append(row)
         manifest["tables"][model.__tablename__] = rows
 
