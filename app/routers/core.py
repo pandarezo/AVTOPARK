@@ -186,8 +186,8 @@ def report_skzi_failure(
     if not block:
         raise HTTPException(404, "Блок СКЗИ не найден")
     check_skzi_access(db, user, block)
-    if block.status in {"replaced", "resolved"}:
-        raise HTTPException(400, "Для завершённой записи нельзя повторно регистрировать неисправность")
+    if block.status != "active":
+        raise HTTPException(400, "Неисправность можно зарегистрировать только для активного блока")
     block.status = "faulty"
     block.failure_date = data.failure_date
     block.failure_reason = data.failure_reason.strip()
