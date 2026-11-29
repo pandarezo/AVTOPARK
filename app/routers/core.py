@@ -65,6 +65,8 @@ def update_driver(item_id: int, data: DriverIn, db: Session = Depends(get_db), u
     obj = db.get(Driver, item_id)
     if not obj:
         raise HTTPException(404, "Водитель не найден")
+    if user.role.name != "Администратор" and obj.organization_id is None and obj.created_by_user_id != user.id:
+        raise HTTPException(403, "Нет доступа к этому водителю")
     check_organization_access(user, obj.organization_id)
     check_organization_access(user, data.organization_id)
     if data.organization_id is not None and not db.get(Organization, data.organization_id):
@@ -123,7 +125,7 @@ def add_vehicle(data: VehicleIn, db: Session = Depends(get_db), user: User = Dep
 def drivers(db: Session = Depends(get_db), user: User = Depends(require_permission("drivers", "view"))):
     q = db.query(Driver)
     if user.role.name != "Администратор":
-        q = q.filter((Driver.organization_id.in_(user.organization_scope or [])) | (Driver.organization_id.is_(None)))
+        q = q.filter((Driver.organization_id.in_(user.organization_scope or [])) | ((Driver.organization_id.is_(None)) & (Driver.created_by_user_id == user.id)))
     return q.order_by(Driver.full_name).all()
 
 
@@ -132,7 +134,7 @@ def add_driver(data: DriverIn, db: Session = Depends(get_db), user: User = Depen
     check_organization_access(user, data.organization_id)
     if data.organization_id is not None and not db.get(Organization, data.organization_id):
         raise HTTPException(400, "Организация не найдена")
-    obj = Driver(**data.model_dump())
+    obj = Driver(**data.model_dump(), created_by_user_id=user.id)
     db.add(obj)
     db.flush()
     db.add(AuditLog(user_id=user.id, action="create", entity_type="driver", entity_id=obj.id))
@@ -172,11 +174,58 @@ def add_tachograph(data: TachographIn, db: Session = Depends(get_db), user: User
     return {"id": obj.id, "status": "created"}
 
 
+
+@router.put("/cards/{item_id}")
+def update_card(item_id: int, data: CardIn, db: Session = Depends(get_db), user: User = Depends(require_permission("cards", "update"))):
+    obj = db.get(DriverCard, item_id)
+    if not obj:
+        raise HTTPException(404, "Карта водителя не найдена")
+    old_driver = db.get(Driver, obj.driver_id)
+    new_driver = db.get(Driver, data.driver_id)
+    if not new_driver:
+        raise HTTPException(400, "Водитель не найден")
+    if old_driver:
+        check_organization_access(user, old_driver.organization_id)
+        if user.role.name != "Администратор" and old_driver.organization_id is None and old_driver.created_by_user_id != user.id:
+            raise HTTPException(403, "Нет доступа к водителю")
+    check_organization_access(user, new_driver.organization_id)
+    if user.role.name != "Администратор" and new_driver.organization_id is None and new_driver.created_by_user_id != user.id:
+        raise HTTPException(403, "Нет доступа к водителю")
+    for key, value in data.model_dump().items():
+        setattr(obj, key, value)
+    db.add(AuditLog(user_id=user.id, action="update", entity_type="driver_card", entity_id=obj.id))
+    db.commit()
+    db.refresh(obj)
+    return obj
+
+
+@router.put("/tachographs/{item_id}")
+def update_tachograph(item_id: int, data: TachographIn, db: Session = Depends(get_db), user: User = Depends(require_permission("tachographs", "update"))):
+    obj = db.get(Tachograph, item_id)
+    if not obj:
+        raise HTTPException(404, "Тахограф не найден")
+    old_vehicle = db.get(Vehicle, obj.vehicle_id) if obj.vehicle_id else None
+    new_vehicle = db.get(Vehicle, data.vehicle_id) if data.vehicle_id else None
+    if data.vehicle_id and not new_vehicle:
+        raise HTTPException(400, "Автомобиль не найден")
+    if user.role.name != "Администратор" and not new_vehicle:
+        raise HTTPException(400, "Для тахографа необходимо выбрать автомобиль")
+    if old_vehicle:
+        check_organization_access(user, old_vehicle.organization_id)
+    if new_vehicle:
+        check_organization_access(user, new_vehicle.organization_id)
+    for key, value in data.model_dump().items():
+        setattr(obj, key, value)
+    db.add(AuditLog(user_id=user.id, action="update", entity_type="tachograph", entity_id=obj.id))
+    db.commit()
+    db.refresh(obj)
+    return obj
+
 @router.get("/cards")
 def cards(db: Session = Depends(get_db), user: User = Depends(require_permission("cards", "view"))):
     q = db.query(DriverCard).join(Driver, Driver.id == DriverCard.driver_id)
     if user.role.name != "Администратор":
-        q = q.filter(Driver.organization_id.in_(user.organization_scope or []))
+        q = q.filter((Driver.organization_id.in_(user.organization_scope or [])) | ((Driver.organization_id.is_(None)) & (Driver.created_by_user_id == user.id)))
     return q.order_by(DriverCard.expires_at).all()
 
 
