@@ -10,6 +10,7 @@ from .models import Role, User, Document, AuditLog, Organization, Vehicle, Drive
 from .security import hash_password, current_user, require_permission
 from .routers import auth, core
 from .version import APP_NAME, APP_VERSION, VERSION_DATE
+from .ocr import recognize_license
 import uuid
 
 app = FastAPI(title=APP_NAME, version=APP_VERSION, description=f"AVTOPARK · версия {APP_VERSION}")
@@ -40,6 +41,12 @@ def ensure_compat_schema():
         driver_columns = {column["name"] for column in inspector.get_columns("drivers")}
         if "organization_id" not in driver_columns:
             connection.execute(text("ALTER TABLE drivers ADD COLUMN organization_id INTEGER REFERENCES organizations(id)"))
+        if "license_series" not in driver_columns:
+            connection.execute(text("ALTER TABLE drivers ADD COLUMN license_series VARCHAR(10)"))
+        if "license_expires_at" not in driver_columns:
+            connection.execute(text("ALTER TABLE drivers ADD COLUMN license_expires_at DATE"))
+        if "created_by_user_id" not in driver_columns:
+            connection.execute(text("ALTER TABLE drivers ADD COLUMN created_by_user_id INTEGER REFERENCES users(id)"))
 
 ensure_compat_schema()
 Path(settings.storage_dir).mkdir(parents=True, exist_ok=True)
@@ -187,13 +194,13 @@ def dashboard(db: Session = Depends(get_db), user=Depends(require_permission("da
     if not is_admin:
         if not scope:
             vehicle_query = vehicle_query.filter(False)
-            driver_query = driver_query.filter(False)
-            card_query = card_query.filter(False)
+            driver_query = driver_query.filter(Driver.organization_id.is_(None) & (Driver.created_by_user_id == user.id))
+            card_query = card_query.filter(Driver.organization_id.is_(None) & (Driver.created_by_user_id == user.id))
             tachograph_query = tachograph_query.filter(False)
         else:
             vehicle_query = vehicle_query.filter(Vehicle.organization_id.in_(scope))
-            driver_query = driver_query.filter(Driver.organization_id.in_(scope))
-            card_query = card_query.filter(Driver.organization_id.in_(scope))
+            driver_query = driver_query.filter((Driver.organization_id.in_(scope)) | ((Driver.organization_id.is_(None)) & (Driver.created_by_user_id == user.id)))
+            card_query = card_query.filter((Driver.organization_id.in_(scope)) | ((Driver.organization_id.is_(None)) & (Driver.created_by_user_id == user.id)))
             tachograph_query = tachograph_query.filter(Vehicle.organization_id.in_(scope))
 
     vehicles = vehicle_query.all()
@@ -202,6 +209,12 @@ def dashboard(db: Session = Depends(get_db), user=Depends(require_permission("da
     tachographs = tachograph_query.all()
     deadlines = []
     attention = []
+
+    for driver in driver_query.all():
+        if driver.license_expires_at:
+            days = (driver.license_expires_at - today).days
+            if -3650 <= days <= 60:
+                deadlines.append({"name": driver.full_name, "type": "Водительское удостоверение", "date": driver.license_expires_at.isoformat(), "days": days})
 
     for card in cards:
         if card.expires_at:
@@ -266,16 +279,19 @@ def health():
 
 def document_is_accessible(db: Session, entity_type: str, entity_id: int, user) -> bool:
     organization_id = None
+    created_by_user_id = None
     if entity_type == "vehicle":
         entity = db.get(Vehicle, entity_id)
         organization_id = entity.organization_id if entity else None
     elif entity_type == "driver":
         entity = db.get(Driver, entity_id)
         organization_id = entity.organization_id if entity else None
+        created_by_user_id = entity.created_by_user_id if entity else None
     elif entity_type == "card":
         entity = db.get(DriverCard, entity_id)
         driver = db.get(Driver, entity.driver_id) if entity else None
         organization_id = driver.organization_id if driver else None
+        created_by_user_id = driver.created_by_user_id if driver else None
     elif entity_type == "tachograph":
         entity = db.get(Tachograph, entity_id)
         vehicle = db.get(Vehicle, entity.vehicle_id) if entity and entity.vehicle_id else None
@@ -284,10 +300,36 @@ def document_is_accessible(db: Session, entity_type: str, entity_id: int, user) 
         return False
 
     if organization_id is None:
-        return user.role.name == "Администратор"
+        return user.role.name == "Администратор" or created_by_user_id == user.id
     if user.role.name == "Администратор":
         return True
     return organization_id in (user.organization_scope or [])
+
+
+
+@app.post("/drivers/{driver_id}/license/recognize")
+async def recognize_driver_license(driver_id: int, file: UploadFile = File(...),
+                                   db: Session = Depends(get_db),
+                                   user=Depends(require_permission("drivers", "update"))):
+    driver = db.get(Driver, driver_id)
+    if not driver:
+        raise HTTPException(404, "Водитель не найден")
+    if driver.organization_id is not None:
+        if user.role.name != "Администратор" and driver.organization_id not in (user.organization_scope or []):
+            raise HTTPException(403, "Нет доступа к этому водителю")
+    elif user.role.name != "Администратор" and driver.created_by_user_id != user.id:
+        raise HTTPException(403, "Нет доступа к этому водителю")
+    suffix = Path(file.filename or "").suffix.lower()
+    if suffix not in {".pdf", ".jpg", ".jpeg", ".png", ".heic", ".heif"}:
+        raise HTTPException(400, "Поддерживаются PDF, JPG, JPEG, PNG, HEIC и HEIF")
+    content = await file.read(settings.max_upload_mb * 1024 * 1024 + 1)
+    if len(content) > settings.max_upload_mb * 1024 * 1024:
+        raise HTTPException(413, "Файл превышает допустимый размер")
+    try:
+        result = recognize_license(content, suffix)
+    except Exception as exc:
+        raise HTTPException(422, "Не удалось распознать файл. Проверьте формат и качество скана.") from exc
+    return result
 
 
 @app.post("/documents", dependencies=[Depends(require_permission("documents","create"))])
@@ -296,22 +338,48 @@ async def upload_document(entity_type: str, entity_id: int, title: str,
                           user=Depends(current_user)):
     if not document_is_accessible(db, entity_type, entity_id, user):
         raise HTTPException(403, "Нет доступа к объекту, к которому прикрепляется документ")
-    allowed = {"application/pdf","image/jpeg","image/png"}
-    if file.content_type not in allowed:
-        raise HTTPException(400, "Разрешены только PDF, JPG и PNG")
+    suffix = Path(file.filename or "").suffix.lower()
+    mime_by_suffix = {".pdf":"application/pdf",".jpg":"image/jpeg",".jpeg":"image/jpeg",".png":"image/png",".heic":"image/heic",".heif":"image/heif"}
+    if suffix not in mime_by_suffix:
+        raise HTTPException(400, "Разрешены PDF, JPG, JPEG, PNG, HEIC и HEIF")
     content = await file.read(settings.max_upload_mb * 1024 * 1024 + 1)
     if len(content) > settings.max_upload_mb * 1024 * 1024:
         raise HTTPException(413, "Файл превышает допустимый размер")
-    suffix = {"application/pdf":".pdf","image/jpeg":".jpg","image/png":".png"}[file.content_type]
+    mime_type = mime_by_suffix[suffix]
     stored = f"{uuid.uuid4().hex}{suffix}"
     Path(settings.storage_dir, stored).write_bytes(content)
     doc = Document(title=title, original_name=file.filename or stored, stored_name=stored,
-                   mime_type=file.content_type, size_bytes=len(content), entity_type=entity_type,
+                   mime_type=mime_type, size_bytes=len(content), entity_type=entity_type,
                    entity_id=entity_id, expires_at=expires_at, uploaded_by=user.id)
     db.add(doc); db.flush()
     db.add(AuditLog(user_id=user.id, action="upload", entity_type="document", entity_id=doc.id))
     db.commit()
     return {"id":doc.id,"title":doc.title,"filename":doc.original_name}
+
+
+@app.put("/documents/{document_id}")
+def update_document(document_id: int, data: dict = Body(...), db: Session = Depends(get_db),
+                    user=Depends(require_permission("documents", "update"))):
+    doc = db.get(Document, document_id)
+    if not doc:
+        raise HTTPException(404, "Документ не найден")
+    if not document_is_accessible(db, doc.entity_type, doc.entity_id, user):
+        raise HTTPException(403, "Нет доступа к этому документу")
+    if "title" in data:
+        title = str(data["title"]).strip()
+        if not title or len(title) > 255:
+            raise HTTPException(400, "Название документа должно содержать от 1 до 255 символов")
+        doc.title = title
+    if "expires_at" in data:
+        value = data["expires_at"]
+        try:
+            doc.expires_at = date.fromisoformat(value) if value else None
+        except (TypeError, ValueError):
+            raise HTTPException(400, "Некорректная дата срока действия")
+    db.add(AuditLog(user_id=user.id, action="update", entity_type="document", entity_id=doc.id))
+    db.commit()
+    return {"id": doc.id, "title": doc.title, "expires_at": doc.expires_at.isoformat() if doc.expires_at else None}
+
 
 @app.get("/documents/{document_id}/download")
 def download_document(document_id: int, db: Session = Depends(get_db),
@@ -342,7 +410,7 @@ def notification_is_accessible(db: Session, notification: Notification, user) ->
     if notification.entity_type == "card":
         item = db.get(DriverCard, notification.entity_id)
         driver = db.get(Driver, item.driver_id) if item else None
-        return bool(driver and driver.organization_id in (user.organization_scope or []))
+        return bool(driver and (driver.organization_id in (user.organization_scope or []) or (driver.organization_id is None and driver.created_by_user_id == user.id)))
     if notification.entity_type == "tachograph":
         item = db.get(Tachograph, notification.entity_id)
         vehicle = db.get(Vehicle, item.vehicle_id) if item and item.vehicle_id else None

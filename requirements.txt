@@ -6,3 +6,7 @@ PyJWT==2.10.1
 pwdlib[argon2]==0.2.1
 python-multipart==0.0.20
 pydantic-settings==2.8.1
+pytesseract==0.3.13
+Pillow==11.1.0
+pillow-heif==0.21.0
+PyMuPDF==1.25.5
