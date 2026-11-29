@@ -29,24 +29,24 @@ def _images_from_upload(content: bytes, suffix: str):
 
 
 def _parse_license(text: str):
-    normalized = text.replace("\\n", " ").replace("\\r", " ")
+    normalized = text.replace("\n", " ").replace("\r", " ")
     compact = re.sub(r"[^0-9]", "", normalized)
     series = None
     number = None
-    match = re.search(r"(?<!\\d)(\\d{2})[\\s\\-]? (\\d{2})\\D{0,12}(\\d{6})(?!\\d)", normalized)
+    match = re.search(r"(?<!\d)(\d{2})[\s\-]? (\d{2})\D{0,12}(\d{6})(?!\d)", normalized)
     if not match:
-        match = re.search(r"(?<!\\d)(\\d{2})\\s*(\\d{2})\\s*(\\d{6})(?!\\d)", normalized)
+        match = re.search(r"(?<!\d)(\d{2})\s*(\d{2})\s*(\d{6})(?!\d)", normalized)
     if match:
         series = match.group(1) + " " + match.group(2)
         number = match.group(3)
     else:
         # Some scans place the four series digits and six number digits on separate lines.
-        match = re.search(r"(?<!\\d)(\\d{4})\\D{1,20}(\\d{6})(?!\\d)", normalized)
+        match = re.search(r"(?<!\d)(\d{4})\D{1,20}(\d{6})(?!\d)", normalized)
         if match:
             series = match.group(1)[:2] + " " + match.group(1)[2:]
             number = match.group(2)
     dates = []
-    for value in re.findall(r"(?<!\\d)(\\d{2})[. /-](\\d{2})[. /-](\\d{4})(?!\\d)", normalized):
+    for value in re.findall(r"(?<!\d)(\d{2})[. /-](\d{2})[. /-](\d{4})(?!\d)", normalized):
         try:
             dates.append(datetime.strptime(".".join(value), "%d.%m.%Y").date().isoformat())
         except ValueError:
@@ -59,7 +59,7 @@ def _parse_license(text: str):
             pos = lower.find(marker)
             if pos >= 0:
                 tail = normalized[pos:pos + 100]
-                found = re.search(r"(\\d{2})[. /-](\\d{2})[. /-](\\d{4})", tail)
+                found = re.search(r"(\d{2})[. /-](\d{2})[. /-](\d{4})", tail)
                 if found:
                     try:
                         expiry = datetime.strptime(found.group(0).replace("/", ".").replace("-", "."), "%d.%m.%Y").date().isoformat()
@@ -77,7 +77,7 @@ def recognize_license(content: bytes, suffix: str):
     for image in pages:
         text = pytesseract.image_to_string(image, lang="rus+eng", config="--psm 6")
         texts.append(text)
-    combined = "\\n".join(texts)
+    combined = "\n".join(texts)
     result = _parse_license(combined)
     result["recognized_text"] = combined[:12000]
     result["pages_processed"] = len(pages)
