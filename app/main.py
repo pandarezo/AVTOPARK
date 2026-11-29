@@ -33,8 +33,7 @@ def bootstrap():
             role = db.query(Role).filter_by(name=name).first()
             if not role:
                 role = Role(name=name, is_system=True, permissions=perms); db.add(role)
-            else:
-                role.permissions = perms
+            # Существующие системные роли не перезаписываем: администратор мог настроить права.
             roles[name] = role
         db.flush()
         if not db.query(User).filter_by(login=settings.bootstrap_admin_login).first():
