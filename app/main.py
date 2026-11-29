@@ -44,6 +44,8 @@ def ensure_compat_schema():
             connection.execute(text("ALTER TABLE drivers ADD COLUMN license_series VARCHAR(10)"))
         if "license_expires_at" not in driver_columns:
             connection.execute(text("ALTER TABLE drivers ADD COLUMN license_expires_at DATE"))
+        if "created_by_user_id" not in driver_columns:
+            connection.execute(text("ALTER TABLE drivers ADD COLUMN created_by_user_id INTEGER REFERENCES users(id)"))
 
 ensure_compat_schema()
 Path(settings.storage_dir).mkdir(parents=True, exist_ok=True)
