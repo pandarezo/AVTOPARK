@@ -285,6 +285,7 @@ def document_is_accessible(db: Session, entity_type: str, entity_id: int, user) 
         entity = db.get(DriverCard, entity_id)
         driver = db.get(Driver, entity.driver_id) if entity else None
         organization_id = driver.organization_id if driver else None
+        created_by_user_id = driver.created_by_user_id if driver else None
     elif entity_type == "tachograph":
         entity = db.get(Tachograph, entity_id)
         vehicle = db.get(Vehicle, entity.vehicle_id) if entity and entity.vehicle_id else None
