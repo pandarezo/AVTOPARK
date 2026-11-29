@@ -92,7 +92,6 @@ def who_am_i(user=Depends(current_user)):
 def process_due_warnings(db: Session, user):
     today = date.today()
     is_admin = user.role.name == "Администратор"
-    scope = user.organization_scope or []
     candidates = []
 
     card_query = db.query(DriverCard).join(Driver, Driver.id == DriverCard.driver_id)
@@ -102,15 +101,7 @@ def process_due_warnings(db: Session, user):
     ).outerjoin(Vehicle, Vehicle.id == Tachograph.vehicle_id)
     doc_query = db.query(Document)
 
-    if not is_admin:
-        if not scope:
-            return
-        card_query = card_query.filter(Driver.organization_id.in_(scope))
-        tach_query = tach_query.filter(Vehicle.organization_id.in_(scope))
-        skzi_query = skzi_query.filter(Vehicle.organization_id.in_(scope))
-        allowed_docs = [d for d in doc_query.all() if document_is_accessible(db, d.entity_type, d.entity_id, user)]
-    else:
-        allowed_docs = doc_query.all()
+    allowed_docs = doc_query.all()
 
     for item in card_query.all():
         driver = db.get(Driver, item.driver_id)
@@ -334,6 +325,29 @@ def list_documents(db: Session = Depends(get_db), user=Depends(require_permissio
     return [{"id": d.id, "title": d.title, "original_name": d.original_name, "entity_type": d.entity_type, "entity_id": d.entity_id, "created_at": d.created_at.isoformat()} for d in docs]
 
 
+def notification_is_accessible(db: Session, notification: Notification, user) -> bool:
+    if user.role.name == "Администратор":
+        return True
+    if notification.assigned_to != user.id or not notification.entity_type or notification.entity_id is None:
+        return False
+    if notification.entity_type == "document":
+        return document_is_accessible(db, "document", notification.entity_id, user)
+    if notification.entity_type == "card":
+        item = db.get(DriverCard, notification.entity_id)
+        driver = db.get(Driver, item.driver_id) if item else None
+        return bool(driver and driver.organization_id in (user.organization_scope or []))
+    if notification.entity_type == "tachograph":
+        item = db.get(Tachograph, notification.entity_id)
+        vehicle = db.get(Vehicle, item.vehicle_id) if item and item.vehicle_id else None
+        return bool(vehicle and vehicle.organization_id in (user.organization_scope or []))
+    if notification.entity_type == "skzi":
+        item = db.get(SkziBlock, notification.entity_id)
+        tach = db.get(Tachograph, item.tachograph_id) if item else None
+        vehicle = db.get(Vehicle, tach.vehicle_id) if tach and tach.vehicle_id else None
+        return bool(vehicle and vehicle.organization_id in (user.organization_scope or []))
+    return False
+
+
 @app.get("/notifications")
 def list_notifications(db: Session = Depends(get_db), user=Depends(current_user)):
     today = date.today()
@@ -341,7 +355,7 @@ def list_notifications(db: Session = Depends(get_db), user=Depends(current_user)
     if user.role.name != "Администратор":
         q = q.filter(Notification.assigned_to == user.id)
     q = q.filter((Notification.postpone_until.is_(None)) | (Notification.postpone_until < today))
-    items = q.order_by(Notification.created_at.desc()).limit(200).all()
+    items = [item for item in q.order_by(Notification.created_at.desc()).limit(500).all() if notification_is_accessible(db, item, user)][:200]
     return [{
         "id": item.id, "title": item.title, "message": item.message,
         "category": item.category, "is_read": item.is_read,
