@@ -186,6 +186,19 @@ def restore_archive(db: Session, payload: bytes, storage_dir: str | Path, user_i
                         target = storage / safe_name
                     target.parent.mkdir(parents=True, exist_ok=True)
                     target.write_bytes(archive.read(archive_name))
+                if mode == "append":
+                    unique_sets = []
+                    for constraint in model.__table__.constraints:
+                        if getattr(constraint, "unique", False):
+                            unique_sets.append([column.name for column in constraint.columns])
+                    for index in model.__table__.indexes:
+                        if getattr(index, "unique", False):
+                            unique_sets.append([column.name for column in index.columns])
+                    for fields in unique_sets:
+                        values = {field: row.get(field) for field in fields}
+                        if all(value is not None for value in values.values()):
+                            if db.query(model).filter_by(**values).first() is not None:
+                                raise ValueError(f"Конфликт: запись {table} с такими значениями уже существует ({', '.join(fields)}). Выберите полную замену или исправьте исходные данные.")
                 clean = {key: _parse_value(table, key, value) for key, value in row.items()}
                 obj = model(**clean)
                 db.add(obj)
