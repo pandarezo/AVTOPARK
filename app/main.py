@@ -5,7 +5,7 @@ from fastapi.staticfiles import StaticFiles
 from datetime import date
 from sqlalchemy.orm import Session
 from .db import Base, engine, get_db, settings, SessionLocal
-from .models import Role, User, Document, AuditLog, Organization, Vehicle, Driver, DriverCard, Tachograph
+from .models import Role, User, Document, AuditLog, Organization, Vehicle, Driver, DriverCard, Tachograph, Notification
 from .security import hash_password, current_user, require_permission
 from .routers import auth, core
 from .version import APP_NAME, APP_VERSION, VERSION_DATE
@@ -127,3 +127,43 @@ def download_document(document_id: int, db: Session = Depends(get_db),
 def list_documents(db: Session = Depends(get_db), user=Depends(require_permission("documents", "view"))):
     docs = db.query(Document).order_by(Document.created_at.desc()).all()
     return [{"id": d.id, "title": d.title, "original_name": d.original_name, "entity_type": d.entity_type, "entity_id": d.entity_id, "created_at": d.created_at.isoformat()} for d in docs]
+
+
+@app.get("/notifications")
+def list_notifications(
+    db: Session = Depends(get_db),
+    user=Depends(require_permission("settings", "view")),
+):
+    if user.role.name != "Администратор":
+        raise HTTPException(403, "Уведомления безопасности доступны только администратору")
+    items = (
+        db.query(Notification)
+        .filter(Notification.user_id == user.id)
+        .order_by(Notification.created_at.desc())
+        .limit(100)
+        .all()
+    )
+    return [{
+        "id": item.id,
+        "title": item.title,
+        "message": item.message,
+        "category": item.category,
+        "is_read": item.is_read,
+        "created_at": item.created_at.isoformat(),
+    } for item in items]
+
+
+@app.post("/notifications/{notification_id}/read")
+def mark_notification_read(
+    notification_id: int,
+    db: Session = Depends(get_db),
+    user=Depends(require_permission("settings", "view")),
+):
+    if user.role.name != "Администратор":
+        raise HTTPException(403, "Уведомления безопасности доступны только администратору")
+    item = db.query(Notification).filter_by(id=notification_id, user_id=user.id).first()
+    if not item:
+        raise HTTPException(404, "Уведомление не найдено")
+    item.is_read = True
+    db.commit()
+    return {"status": "ok"}
