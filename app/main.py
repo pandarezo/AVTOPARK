@@ -10,6 +10,7 @@ from .models import Role, User, Document, AuditLog, Organization, Vehicle, Drive
 from .security import hash_password, current_user, require_permission
 from .routers import auth, core
 from .version import APP_NAME, APP_VERSION, VERSION_DATE
+from .ocr import recognize_license
 import uuid
 
 app = FastAPI(title=APP_NAME, version=APP_VERSION, description=f"AVTOPARK · версия {APP_VERSION}")
@@ -272,12 +273,14 @@ def health():
 
 def document_is_accessible(db: Session, entity_type: str, entity_id: int, user) -> bool:
     organization_id = None
+    created_by_user_id = None
     if entity_type == "vehicle":
         entity = db.get(Vehicle, entity_id)
         organization_id = entity.organization_id if entity else None
     elif entity_type == "driver":
         entity = db.get(Driver, entity_id)
         organization_id = entity.organization_id if entity else None
+        created_by_user_id = entity.created_by_user_id if entity else None
     elif entity_type == "card":
         entity = db.get(DriverCard, entity_id)
         driver = db.get(Driver, entity.driver_id) if entity else None
@@ -290,10 +293,36 @@ def document_is_accessible(db: Session, entity_type: str, entity_id: int, user) 
         return False
 
     if organization_id is None:
-        return user.role.name == "Администратор"
+        return user.role.name == "Администратор" or created_by_user_id == user.id
     if user.role.name == "Администратор":
         return True
     return organization_id in (user.organization_scope or [])
+
+
+
+@app.post("/drivers/{driver_id}/license/recognize")
+async def recognize_driver_license(driver_id: int, file: UploadFile = File(...),
+                                   db: Session = Depends(get_db),
+                                   user=Depends(require_permission("drivers", "update"))):
+    driver = db.get(Driver, driver_id)
+    if not driver:
+        raise HTTPException(404, "Водитель не найден")
+    if driver.organization_id is not None:
+        if user.role.name != "Администратор" and driver.organization_id not in (user.organization_scope or []):
+            raise HTTPException(403, "Нет доступа к этому водителю")
+    elif user.role.name != "Администратор" and driver.created_by_user_id != user.id:
+        raise HTTPException(403, "Нет доступа к этому водителю")
+    suffix = Path(file.filename or "").suffix.lower()
+    if suffix not in {".pdf", ".jpg", ".jpeg", ".png", ".heic", ".heif"}:
+        raise HTTPException(400, "Поддерживаются PDF, JPG, JPEG, PNG, HEIC и HEIF")
+    content = await file.read(settings.max_upload_mb * 1024 * 1024 + 1)
+    if len(content) > settings.max_upload_mb * 1024 * 1024:
+        raise HTTPException(413, "Файл превышает допустимый размер")
+    try:
+        result = recognize_license(content, suffix)
+    except Exception as exc:
+        raise HTTPException(422, "Не удалось распознать файл. Проверьте формат и качество скана.") from exc
+    return result
 
 
 @app.post("/documents", dependencies=[Depends(require_permission("documents","create"))])
@@ -302,22 +331,48 @@ async def upload_document(entity_type: str, entity_id: int, title: str,
                           user=Depends(current_user)):
     if not document_is_accessible(db, entity_type, entity_id, user):
         raise HTTPException(403, "Нет доступа к объекту, к которому прикрепляется документ")
-    allowed = {"application/pdf","image/jpeg","image/png"}
-    if file.content_type not in allowed:
-        raise HTTPException(400, "Разрешены только PDF, JPG и PNG")
+    suffix = Path(file.filename or "").suffix.lower()
+    mime_by_suffix = {".pdf":"application/pdf",".jpg":"image/jpeg",".jpeg":"image/jpeg",".png":"image/png",".heic":"image/heic",".heif":"image/heif"}
+    if suffix not in mime_by_suffix:
+        raise HTTPException(400, "Разрешены PDF, JPG, JPEG, PNG, HEIC и HEIF")
     content = await file.read(settings.max_upload_mb * 1024 * 1024 + 1)
     if len(content) > settings.max_upload_mb * 1024 * 1024:
         raise HTTPException(413, "Файл превышает допустимый размер")
-    suffix = {"application/pdf":".pdf","image/jpeg":".jpg","image/png":".png"}[file.content_type]
+    mime_type = mime_by_suffix[suffix]
     stored = f"{uuid.uuid4().hex}{suffix}"
     Path(settings.storage_dir, stored).write_bytes(content)
     doc = Document(title=title, original_name=file.filename or stored, stored_name=stored,
-                   mime_type=file.content_type, size_bytes=len(content), entity_type=entity_type,
+                   mime_type=mime_type, size_bytes=len(content), entity_type=entity_type,
                    entity_id=entity_id, expires_at=expires_at, uploaded_by=user.id)
     db.add(doc); db.flush()
     db.add(AuditLog(user_id=user.id, action="upload", entity_type="document", entity_id=doc.id))
     db.commit()
     return {"id":doc.id,"title":doc.title,"filename":doc.original_name}
+
+
+@app.put("/documents/{document_id}")
+def update_document(document_id: int, data: dict = Body(...), db: Session = Depends(get_db),
+                    user=Depends(require_permission("documents", "update"))):
+    doc = db.get(Document, document_id)
+    if not doc:
+        raise HTTPException(404, "Документ не найден")
+    if not document_is_accessible(db, doc.entity_type, doc.entity_id, user):
+        raise HTTPException(403, "Нет доступа к этому документу")
+    if "title" in data:
+        title = str(data["title"]).strip()
+        if not title or len(title) > 255:
+            raise HTTPException(400, "Название документа должно содержать от 1 до 255 символов")
+        doc.title = title
+    if "expires_at" in data:
+        value = data["expires_at"]
+        try:
+            doc.expires_at = date.fromisoformat(value) if value else None
+        except (TypeError, ValueError):
+            raise HTTPException(400, "Некорректная дата срока действия")
+    db.add(AuditLog(user_id=user.id, action="update", entity_type="document", entity_id=doc.id))
+    db.commit()
+    return {"id": doc.id, "title": doc.title, "expires_at": doc.expires_at.isoformat() if doc.expires_at else None}
+
 
 @app.get("/documents/{document_id}/download")
 def download_document(document_id: int, db: Session = Depends(get_db),
