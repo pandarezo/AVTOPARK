@@ -19,7 +19,9 @@ def scoped_to_user(query, user: User, organization_column):
 def check_organization_access(user: User, organization_id: int | None):
     if user.role.name == "Администратор":
         return
-    if organization_id is None or organization_id not in (user.organization_scope or []):
+    if organization_id is None:
+        return
+    if organization_id not in (user.organization_scope or []):
         raise HTTPException(403, "Нет доступа к этому юридическому лицу")
 
 
@@ -41,6 +43,58 @@ def add_organization(data: OrganizationIn, db: Session = Depends(get_db), user: 
     db.refresh(obj)
     return obj
 
+
+
+@router.put("/organizations/{item_id}", response_model=OrganizationOut)
+def update_organization(item_id: int, data: OrganizationIn, db: Session = Depends(get_db), user: User = Depends(require_permission("organizations", "update"))):
+    obj = db.get(Organization, item_id)
+    if not obj:
+        raise HTTPException(404, "Организация не найдена")
+    if user.role.name != "Администратор" and item_id not in (user.organization_scope or []):
+        raise HTTPException(403, "Нет доступа к этой организации")
+    for key, value in data.model_dump().items():
+        setattr(obj, key, value)
+    db.add(AuditLog(user_id=user.id, action="update", entity_type="organization", entity_id=obj.id))
+    db.commit()
+    db.refresh(obj)
+    return obj
+
+
+@router.put("/drivers/{item_id}", response_model=DriverOut)
+def update_driver(item_id: int, data: DriverIn, db: Session = Depends(get_db), user: User = Depends(require_permission("drivers", "update"))):
+    obj = db.get(Driver, item_id)
+    if not obj:
+        raise HTTPException(404, "Водитель не найден")
+    check_organization_access(user, obj.organization_id)
+    check_organization_access(user, data.organization_id)
+    if data.organization_id is not None and not db.get(Organization, data.organization_id):
+        raise HTTPException(400, "Организация не найдена")
+    for key, value in data.model_dump().items():
+        setattr(obj, key, value)
+    db.add(AuditLog(user_id=user.id, action="update", entity_type="driver", entity_id=obj.id))
+    db.commit()
+    db.refresh(obj)
+    return obj
+
+
+@router.put("/vehicles/{item_id}", response_model=VehicleOut)
+def update_vehicle(item_id: int, data: VehicleIn, db: Session = Depends(get_db), user: User = Depends(require_permission("vehicles", "update"))):
+    obj = db.get(Vehicle, item_id)
+    if not obj:
+        raise HTTPException(404, "Автомобиль не найден")
+    check_organization_access(user, obj.organization_id)
+    check_organization_access(user, data.organization_id)
+    if not db.get(Organization, data.organization_id):
+        raise HTTPException(400, "Организация не найдена")
+    allowed_types = {"truck", "tractor", "car", "van", "milk_tanker", "excavator", "bus", "trailer", "other"}
+    if data.vehicle_type not in allowed_types:
+        raise HTTPException(400, "Неизвестный тип транспортного средства")
+    for key, value in data.model_dump().items():
+        setattr(obj, key, value)
+    db.add(AuditLog(user_id=user.id, action="update", entity_type="vehicle", entity_id=obj.id))
+    db.commit()
+    db.refresh(obj)
+    return obj
 
 @router.get("/vehicles", response_model=list[VehicleOut])
 def vehicles(db: Session = Depends(get_db), user: User = Depends(require_permission("vehicles", "view"))):
@@ -67,7 +121,9 @@ def add_vehicle(data: VehicleIn, db: Session = Depends(get_db), user: User = Dep
 
 @router.get("/drivers", response_model=list[DriverOut])
 def drivers(db: Session = Depends(get_db), user: User = Depends(require_permission("drivers", "view"))):
-    q = scoped_to_user(db.query(Driver), user, Driver.organization_id)
+    q = db.query(Driver)
+    if user.role.name != "Администратор":
+        q = q.filter((Driver.organization_id.in_(user.organization_scope or [])) | (Driver.organization_id.is_(None)))
     return q.order_by(Driver.full_name).all()
 
 
@@ -76,8 +132,6 @@ def add_driver(data: DriverIn, db: Session = Depends(get_db), user: User = Depen
     check_organization_access(user, data.organization_id)
     if data.organization_id is not None and not db.get(Organization, data.organization_id):
         raise HTTPException(400, "Организация не найдена")
-    if user.role.name != "Администратор" and data.organization_id is None:
-        raise HTTPException(400, "Для водителя необходимо указать юридическое лицо")
     obj = Driver(**data.model_dump())
     db.add(obj)
     db.flush()
