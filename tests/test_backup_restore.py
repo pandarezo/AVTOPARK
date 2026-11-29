@@ -37,16 +37,22 @@ class BackupRestoreTests(unittest.TestCase):
         self.assertEqual(info["counts"]["vehicles"], 1)
         self.assertEqual(info["counts"]["drivers"], 1)
 
-        with self.Session() as target:
-            result = restore_archive(target, archive, self.storage, user_id=1, mode="append")
-            self.assertEqual(result["counts"]["organizations"], 1)
-            self.assertEqual(target.query(Organization).count(), 1)
-            self.assertEqual(target.query(Vehicle).count(), 1)
-            imported_driver = target.query(Driver).one()
-            self.assertEqual(imported_driver.created_by_user_id, 1)
-            with self.assertRaises(ValueError):
-                restore_archive(target, archive, self.storage, user_id=1, mode="append")
-            target.rollback()
+        target_engine = create_engine("sqlite:///:memory:")
+        Base.metadata.create_all(target_engine)
+        TargetSession = sessionmaker(bind=target_engine)
+        try:
+            with TargetSession() as target:
+                result = restore_archive(target, archive, self.storage, user_id=1, mode="append")
+                self.assertEqual(result["counts"]["organizations"], 1)
+                self.assertEqual(target.query(Organization).count(), 1)
+                self.assertEqual(target.query(Vehicle).count(), 1)
+                imported_driver = target.query(Driver).one()
+                self.assertEqual(imported_driver.created_by_user_id, 1)
+                with self.assertRaises(ValueError):
+                    restore_archive(target, archive, self.storage, user_id=1, mode="append")
+                target.rollback()
+        finally:
+            target_engine.dispose()
 
     def test_replace_creates_backup_archive(self):
         with self.Session() as db:
