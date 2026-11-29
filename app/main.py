@@ -116,7 +116,7 @@ def dashboard(db: Session = Depends(get_db), user=Depends(require_permission("da
                 vehicle = db.get(Vehicle, tachograph.vehicle_id) if tachograph.vehicle_id else None
                 deadlines.append({"name": vehicle.plate_number if vehicle else tachograph.serial_number, "type": "Поверка тахографа", "date": tachograph.calibration_due.isoformat(), "days": days})
 
-    skzi_query = db.query(SkziBlock).join(Tachograph, Tachograph.id == SkziBlock.tachograph_id).outerjoin(
+    skzi_query = db.query(SkziBlock).filter(SkziBlock.status.in_(["active", "faulty"])).join(Tachograph, Tachograph.id == SkziBlock.tachograph_id).outerjoin(
         Vehicle, Vehicle.id == Tachograph.vehicle_id
     )
     if not is_admin:
