@@ -84,22 +84,38 @@ def inspect_archive(payload: bytes) -> dict:
     try:
         with zipfile.ZipFile(io.BytesIO(payload)) as archive:
             names = archive.namelist()
-            if "manifest.json" not in names or len(names) > 10000:
-                raise ValueError("Архив не содержит корректный manifest.json")
-            if any(PurePosixPath(name).is_absolute() or ".." in PurePosixPath(name).parts for name in names):
+            if "manifest.json" not in names or len(names) > 10000 or len(names) != len(set(names)):
+                raise ValueError("Архив не содержит корректный manifest.json или содержит повторяющиеся файлы")
+            if any(PurePosixPath(name).is_absolute() or ".." in PurePosixPath(name).parts or "\\\\" in name for name in names):
                 raise ValueError("В архиве обнаружен недопустимый путь")
+            if sum(item.file_size for item in archive.infolist()) > 512 * 1024 * 1024:
+                raise ValueError("Распакованный размер архива превышает 512 МБ")
             manifest = json.loads(archive.read("manifest.json"))
             if manifest.get("format") != FORMAT or manifest.get("format_version") != FORMAT_VERSION:
                 raise ValueError("Неподдерживаемый формат или версия архива AVTOPARK")
             tables = manifest.get("tables")
             if not isinstance(tables, dict) or set(tables) != set(TABLES):
                 raise ValueError("Архив содержит неполный или неизвестный набор таблиц")
+            models = {model.__tablename__: model for model in MODELS}
             for table, rows in tables.items():
+                allowed_columns = {column.name for column in models[table].__table__.columns}
                 if not isinstance(rows, list) or len(rows) > 1_000_000 or any(not isinstance(row, dict) for row in rows):
                     raise ValueError(f"Некорректные данные таблицы {table}")
-            for name in manifest.get("files", []):
-                if name not in names or not name.startswith("files/"):
-                    raise ValueError("В архиве отсутствует файл документа")
+                for row in rows:
+                    if set(row) - allowed_columns:
+                        raise ValueError(f"В таблице {table} обнаружены неизвестные поля")
+            listed_files = manifest.get("files", [])
+            if not isinstance(listed_files, list) or len(listed_files) != len(set(listed_files)):
+                raise ValueError("Некорректный список файлов в архиве")
+            expected_files = {"files/" + Path(str(row.get("stored_name", ""))).name
+                              for row in tables["documents"]}
+            if set(listed_files) != expected_files:
+                raise ValueError("Список файлов архива не совпадает с прикреплёнными документами")
+            for name in listed_files:
+                if name not in names or not name.startswith("files/") or Path(name).name != name[6:]:
+                    raise ValueError("В архиве отсутствует файл документа или имя файла некорректно")
+            if set(names) != {"manifest.json", *listed_files}:
+                raise ValueError("Архив содержит посторонние файлы")
             return {
                 "manifest": manifest,
                 "counts": {table: len(rows) for table, rows in tables.items()},
