@@ -118,3 +118,18 @@ class Notification(Base):
     category: Mapped[str] = mapped_column(String(40), default="system")
     is_read: Mapped[bool] = mapped_column(Boolean, default=False)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+
+class SkziBlock(Base):
+    __tablename__ = "skzi_blocks"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    tachograph_id: Mapped[int] = mapped_column(ForeignKey("tachographs.id"), index=True)
+    serial_number: Mapped[str] = mapped_column(String(100), unique=True)
+    installed_at: Mapped[date | None] = mapped_column(Date, nullable=True)
+    expires_at: Mapped[date | None] = mapped_column(Date, nullable=True, index=True)
+    status: Mapped[str] = mapped_column(String(30), default="active")
+    failure_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    failure_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    resolved_at: Mapped[date | None] = mapped_column(Date, nullable=True)
+    resolution_note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    tachograph: Mapped[Tachograph] = relationship()
