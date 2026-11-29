@@ -194,13 +194,13 @@ def dashboard(db: Session = Depends(get_db), user=Depends(require_permission("da
     if not is_admin:
         if not scope:
             vehicle_query = vehicle_query.filter(False)
-            driver_query = driver_query.filter(False)
-            card_query = card_query.filter(False)
+            driver_query = driver_query.filter(Driver.organization_id.is_(None) & (Driver.created_by_user_id == user.id))
+            card_query = card_query.filter(Driver.organization_id.is_(None) & (Driver.created_by_user_id == user.id))
             tachograph_query = tachograph_query.filter(False)
         else:
             vehicle_query = vehicle_query.filter(Vehicle.organization_id.in_(scope))
-            driver_query = driver_query.filter(Driver.organization_id.in_(scope))
-            card_query = card_query.filter(Driver.organization_id.in_(scope))
+            driver_query = driver_query.filter((Driver.organization_id.in_(scope)) | ((Driver.organization_id.is_(None)) & (Driver.created_by_user_id == user.id)))
+            card_query = card_query.filter((Driver.organization_id.in_(scope)) | ((Driver.organization_id.is_(None)) & (Driver.created_by_user_id == user.id)))
             tachograph_query = tachograph_query.filter(Vehicle.organization_id.in_(scope))
 
     vehicles = vehicle_query.all()
