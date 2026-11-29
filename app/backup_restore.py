@@ -7,7 +7,7 @@ from datetime import date, datetime
 from pathlib import Path, PurePosixPath
 from typing import Any
 
-from sqlalchemy import delete
+from sqlalchemy import delete, UniqueConstraint
 from sqlalchemy.orm import Session
 
 from .models import (
@@ -206,7 +206,7 @@ def restore_archive(db: Session, payload: bytes, storage_dir: str | Path, user_i
                 if mode == "append":
                     unique_sets = []
                     for constraint in model.__table__.constraints:
-                        if getattr(constraint, "unique", False):
+                        if isinstance(constraint, UniqueConstraint):
                             unique_sets.append([column.name for column in constraint.columns])
                     for index in model.__table__.indexes:
                         if getattr(index, "unique", False):
