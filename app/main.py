@@ -328,7 +328,7 @@ def download_document(document_id: int, db: Session = Depends(get_db),
 def list_documents(db: Session = Depends(get_db), user=Depends(require_permission("documents", "view"))):
     docs = db.query(Document).order_by(Document.created_at.desc()).all()
     docs = [d for d in docs if document_is_accessible(db, d.entity_type, d.entity_id, user)]
-    return [{"id": d.id, "title": d.title, "original_name": d.original_name, "entity_type": d.entity_type, "entity_id": d.entity_id, "created_at": d.created_at.isoformat()} for d in docs]
+    return [{"id": d.id, "title": d.title, "original_name": d.original_name, "entity_type": d.entity_type, "entity_id": d.entity_id, "expires_at": d.expires_at.isoformat() if d.expires_at else None, "created_at": d.created_at.isoformat()} for d in docs]
 
 
 def notification_is_accessible(db: Session, notification: Notification, user) -> bool:
