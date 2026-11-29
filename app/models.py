@@ -50,6 +50,7 @@ class Driver(Base):
     license_series: Mapped[str | None] = mapped_column(String(10), nullable=True)
     license_expires_at: Mapped[date | None] = mapped_column(Date, nullable=True, index=True)
     organization_id: Mapped[int | None] = mapped_column(ForeignKey("organizations.id"), nullable=True, index=True)
+    created_by_user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True, index=True)
     organization: Mapped[Organization | None] = relationship()
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
     note: Mapped[str | None] = mapped_column(Text, nullable=True)
