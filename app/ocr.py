@@ -68,14 +68,28 @@ def _parse_license(text: str):
     return {"license_series": series, "license_number": number, "license_expires_at": expiry}
 
 
-def recognize_license(content: bytes, suffix: str):
+def recognize_license(content: bytes, suffix: str, progress_callback=None):
+    if progress_callback:
+        progress_callback({"stage": "Подготовка файла", "progress": 5, "pages_total": 0, "pages_processed": 0})
     pages = _images_from_upload(content, suffix)
     texts = []
-    for image in pages:
+    total = len(pages)
+    if progress_callback:
+        progress_callback({"stage": "Распознавание текста", "progress": 10, "pages_total": total, "pages_processed": 0})
+    for index, image in enumerate(pages, start=1):
         text = pytesseract.image_to_string(image, lang="rus+eng", config="--psm 6")
         texts.append(text)
+        if progress_callback:
+            progress_callback({
+                "stage": f"Обработана страница {index} из {total}",
+                "progress": 10 + int(index / total * 80),
+                "pages_total": total,
+                "pages_processed": index,
+            })
     combined = "\n".join(texts)
     result = _parse_license(combined)
     result["recognized_text"] = combined[:12000]
-    result["pages_processed"] = len(pages)
+    result["pages_processed"] = total
+    if progress_callback:
+        progress_callback({"stage": "Анализ распознанного текста", "progress": 95, "pages_total": total, "pages_processed": total})
     return result
