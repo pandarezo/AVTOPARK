@@ -144,7 +144,13 @@ def process_due_warnings(db: Session, user):
                     Notification.due_date == due_date,
                 ).order_by(Notification.created_at.desc()).first()
                 if last:
+                    if last.is_hidden:
+                        continue
                     if last.postpone_until and last.postpone_until >= today:
+                        continue
+                    if last.postpone_until and last.postpone_until < today:
+                        last.postpone_until = None
+                        last.is_read = False
                         continue
                     if last.created_at and last.created_at >= now - timedelta(days=max(1, rule.repeat_every_days)):
                         continue
@@ -286,7 +292,7 @@ def document_is_accessible(db: Session, entity_type: str, entity_id: int, user) 
 
 @app.post("/documents", dependencies=[Depends(require_permission("documents","create"))])
 async def upload_document(entity_type: str, entity_id: int, title: str,
-                          file: UploadFile = File(...), db: Session = Depends(get_db),
+                          expires_at: date | None = None, file: UploadFile = File(...), db: Session = Depends(get_db),
                           user=Depends(current_user)):
     if not document_is_accessible(db, entity_type, entity_id, user):
         raise HTTPException(403, "Нет доступа к объекту, к которому прикрепляется документ")
@@ -301,7 +307,7 @@ async def upload_document(entity_type: str, entity_id: int, title: str,
     Path(settings.storage_dir, stored).write_bytes(content)
     doc = Document(title=title, original_name=file.filename or stored, stored_name=stored,
                    mime_type=file.content_type, size_bytes=len(content), entity_type=entity_type,
-                   entity_id=entity_id, uploaded_by=user.id)
+                   entity_id=entity_id, expires_at=expires_at, uploaded_by=user.id)
     db.add(doc); db.flush()
     db.add(AuditLog(user_id=user.id, action="upload", entity_type="document", entity_id=doc.id))
     db.commit()
