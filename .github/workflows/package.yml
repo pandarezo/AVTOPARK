@@ -1,0 +1,24 @@
+name: Package AVTOPARK
+on:
+  push:
+    branches: ["feature/**"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Create clean source archive
+        run: git archive --format=zip --prefix=AVTOPARK_0.4.0/ HEAD > AVTOPARK_0.4.0.zip
+      - name: Upload archive
+        uses: actions/upload-artifact@v4
+        with:
+          name: AVTOPARK_0.4.0
+          path: AVTOPARK_0.4.0.zip
+          if-no-files-found: error
+          retention-days: 30
