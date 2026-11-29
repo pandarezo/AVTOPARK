@@ -65,6 +65,9 @@ def bootstrap():
             # Существующие системные роли не перезаписываем: администратор мог настроить права.
             roles[name] = role
         db.flush()
+        for entity_type in ("card", "tachograph", "skzi", "document"):
+            if not db.query(WarningRule).filter_by(entity_type=entity_type, days_before=30).first():
+                db.add(WarningRule(entity_type=entity_type, days_before=30, repeat_every_days=7, is_active=True))
         if not db.query(User).filter_by(login=settings.bootstrap_admin_login).first():
             db.add(User(login=settings.bootstrap_admin_login, full_name="Главный администратор",
                         password_hash=hash_password(settings.bootstrap_admin_password),
