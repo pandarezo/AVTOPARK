@@ -30,12 +30,9 @@ def _images_from_upload(content: bytes, suffix: str):
 
 def _parse_license(text: str):
     normalized = text.replace("\n", " ").replace("\r", " ")
-    compact = re.sub(r"[^0-9]", "", normalized)
     series = None
     number = None
-    match = re.search(r"(?<!\d)(\d{2})[\s\-]? (\d{2})\D{0,12}(\d{6})(?!\d)", normalized)
-    if not match:
-        match = re.search(r"(?<!\d)(\d{2})\s*(\d{2})\s*(\d{6})(?!\d)", normalized)
+    match = re.search(r"(?<!\d)(\d{2})\s*(\d{2})\D{0,12}(\d{6})(?!\d)", normalized)
     if match:
         series = match.group(1) + " " + match.group(2)
         number = match.group(3)
