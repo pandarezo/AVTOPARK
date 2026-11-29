@@ -6,7 +6,7 @@ from datetime import date
 from sqlalchemy.orm import Session
 from sqlalchemy import inspect, text
 from .db import Base, engine, get_db, settings, SessionLocal
-from .models import Role, User, Document, AuditLog, Organization, Vehicle, Driver, DriverCard, Tachograph, Notification
+from .models import Role, User, Document, AuditLog, Organization, Vehicle, Driver, DriverCard, Tachograph, SkziBlock, Notification
 from .security import hash_password, current_user, require_permission
 from .routers import auth, core
 from .version import APP_NAME, APP_VERSION, VERSION_DATE
