@@ -86,8 +86,95 @@ def web_app():
 def who_am_i(user=Depends(current_user)):
     return {"id": user.id, "login": user.login, "full_name": user.full_name, "role": user.role.name, "permissions": user.role.permissions or {}, "organization_scope": user.organization_scope or []}
 
+def process_due_warnings(db: Session, user):
+    today = date.today()
+    is_admin = user.role.name == "Администратор"
+    scope = user.organization_scope or []
+    candidates = []
+
+    card_query = db.query(DriverCard).join(Driver, Driver.id == DriverCard.driver_id)
+    tach_query = db.query(Tachograph).outerjoin(Vehicle, Vehicle.id == Tachograph.vehicle_id)
+    skzi_query = db.query(SkziBlock).filter(SkziBlock.status.in_(["active", "faulty"])).join(
+        Tachograph, Tachograph.id == SkziBlock.tachograph_id
+    ).outerjoin(Vehicle, Vehicle.id == Tachograph.vehicle_id)
+    doc_query = db.query(Document)
+
+    if not is_admin:
+        if not scope:
+            return
+        card_query = card_query.filter(Driver.organization_id.in_(scope))
+        tach_query = tach_query.filter(Vehicle.organization_id.in_(scope))
+        skzi_query = skzi_query.filter(Vehicle.organization_id.in_(scope))
+        allowed_docs = [d for d in doc_query.all() if document_is_accessible(db, d.entity_type, d.entity_id, user)]
+    else:
+        allowed_docs = doc_query.all()
+
+    for item in card_query.all():
+        driver = db.get(Driver, item.driver_id)
+        if item.expires_at:
+            candidates.append(("card", item.id, item.expires_at, f"Карта водителя · {driver.full_name if driver else item.card_number}", item.card_number))
+    for item in tach_query.all():
+        vehicle = db.get(Vehicle, item.vehicle_id) if item.vehicle_id else None
+        if item.calibration_due:
+            candidates.append(("tachograph", item.id, item.calibration_due, f"Поверка тахографа · {vehicle.plate_number if vehicle else item.serial_number}", item.serial_number))
+    for item in skzi_query.all():
+        if item.expires_at and item.status in {"active", "faulty"}:
+            candidates.append(("skzi", item.id, item.expires_at, f"Блок СКЗИ · {item.serial_number}", item.serial_number))
+    for item in allowed_docs:
+        if item.expires_at:
+            candidates.append(("document", item.id, item.expires_at, f"Документ · {item.title}", item.original_name))
+
+    rules = db.query(WarningRule).filter(WarningRule.is_active.is_(True)).all()
+    admins = db.query(User).join(User.role).filter(
+        User.is_active.is_(True), User.role.has(name="Администратор")
+    ).all()
+    now = datetime.utcnow()
+    for entity_type, entity_id, due_date, title, detail in candidates:
+        days_left = (due_date - today).days
+        for rule in rules:
+            if rule.entity_type != entity_type or days_left > rule.days_before:
+                continue
+            recipients = []
+            if rule.responsible_user_id:
+                responsible = db.get(User, rule.responsible_user_id)
+                if responsible and responsible.is_active:
+                    recipients = [responsible]
+            else:
+                recipients = admins
+            for recipient in recipients:
+                last = db.query(Notification).filter(
+                    Notification.user_id == recipient.id,
+                    Notification.rule_id == rule.id,
+                    Notification.entity_type == entity_type,
+                    Notification.entity_id == entity_id,
+                    Notification.due_date == due_date,
+                ).order_by(Notification.created_at.desc()).first()
+                if last:
+                    if last.postpone_until and last.postpone_until >= today:
+                        continue
+                    if last.created_at and last.created_at >= now - timedelta(days=max(1, rule.repeat_every_days)):
+                        continue
+                db.add(Notification(
+                    user_id=recipient.id,
+                    assigned_to=recipient.id,
+                    title=title,
+                    message=f"{detail}. Срок: {due_date.isoformat()}. " + (
+                        f"Просрочено на {abs(days_left)} дн." if days_left < 0 else f"Осталось {days_left} дн."
+                    ),
+                    category="deadline",
+                    entity_type=entity_type,
+                    entity_id=entity_id,
+                    due_date=due_date,
+                    rule_id=rule.id,
+                    reminder_days=rule.days_before,
+                ))
+    db.flush()
+
+
 @app.get("/dashboard")
 def dashboard(db: Session = Depends(get_db), user=Depends(require_permission("dashboard", "view"))):
+    process_due_warnings(db, user)
+    db.commit()
     today = date.today()
     scope = user.organization_scope or []
     is_admin = user.role.name == "Администратор"
