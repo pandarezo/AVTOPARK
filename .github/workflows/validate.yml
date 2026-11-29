@@ -1,4 +1,4 @@
-name: AVTOPARK validation
+name: AVTOPARK validation # source checks and unit tests
 
 on:
   push:
