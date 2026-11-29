@@ -94,14 +94,11 @@ class AuditLog(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
 
 
-from sqlalchemy import UniqueConstraint
-
 class LoginSecurity(Base):
     __tablename__ = "login_security"
-    __table_args__ = (UniqueConstraint("login", "ip_address", name="uq_login_security_identity"),)
 
     id: Mapped[int] = mapped_column(primary_key=True)
-    login: Mapped[str] = mapped_column(String(120), index=True)
+    login: Mapped[str] = mapped_column(String(120), unique=True, index=True)
     ip_address: Mapped[str] = mapped_column(String(64))
     failed_attempts: Mapped[int] = mapped_column(Integer, default=0)
     window_started_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
