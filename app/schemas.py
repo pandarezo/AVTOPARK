@@ -1,0 +1,51 @@
+from datetime import date
+from pydantic import BaseModel, ConfigDict
+
+class LoginOut(BaseModel):
+    access_token: str
+    token_type: str = "bearer"
+
+class OrganizationIn(BaseModel):
+    name: str
+    inn: str | None = None
+    note: str | None = None
+
+class OrganizationOut(OrganizationIn):
+    id: int
+    is_active: bool
+    model_config = ConfigDict(from_attributes=True)
+
+class VehicleIn(BaseModel):
+    plate_number: str
+    make_model: str | None = None
+    vin: str | None = None
+    organization_id: int
+    note: str | None = None
+
+class VehicleOut(VehicleIn):
+    id: int
+    is_active: bool
+    model_config = ConfigDict(from_attributes=True)
+
+class DriverIn(BaseModel):
+    full_name: str
+    phone: str | None = None
+    license_number: str | None = None
+    note: str | None = None
+
+class DriverOut(DriverIn):
+    id: int
+    is_active: bool
+    model_config = ConfigDict(from_attributes=True)
+
+class CardIn(BaseModel):
+    driver_id: int
+    card_number: str
+    issued_at: date | None = None
+    expires_at: date | None = None
+
+class TachographIn(BaseModel):
+    serial_number: str
+    model: str | None = None
+    calibration_due: date | None = None
+    vehicle_id: int | None = None
