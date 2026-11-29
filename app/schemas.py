@@ -18,6 +18,7 @@ class OrganizationOut(OrganizationIn):
 class VehicleIn(BaseModel):
     plate_number: str
     make_model: str | None = None
+    vehicle_type: str = "truck"
     vin: str | None = None
     organization_id: int
     note: str | None = None
@@ -31,6 +32,7 @@ class DriverIn(BaseModel):
     full_name: str
     phone: str | None = None
     license_number: str | None = None
+    organization_id: int | None = None
     note: str | None = None
 
 class DriverOut(DriverIn):
