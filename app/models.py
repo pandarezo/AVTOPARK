@@ -28,6 +28,7 @@ class VehicleStatus(Base):
     __tablename__ = "vehicle_statuses"
     id: Mapped[int] = mapped_column(primary_key=True)
     name: Mapped[str] = mapped_column(String(80), unique=True, index=True)
+    is_default: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
 
 
 class Role(Base):
