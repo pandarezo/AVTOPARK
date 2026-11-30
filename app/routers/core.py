@@ -1,8 +1,9 @@
 from fastapi import APIRouter, Depends, HTTPException
+import uuid
 from sqlalchemy.orm import Session
 from ..db import get_db
-from ..models import Organization, Vehicle, Driver, DriverCard, Tachograph, SkziBlock, Notification, AuditLog, User
-from ..schemas import OrganizationIn, OrganizationOut, VehicleIn, VehicleOut, DriverIn, DriverOut, CardIn, TachographIn, SkziBlockIn, SkziFailureIn, SkziResolveIn
+from ..models import Organization, Vehicle, VehicleType, Driver, DriverCard, Tachograph, SkziBlock, Notification, AuditLog, User
+from ..schemas import OrganizationIn, OrganizationOut, VehicleTypeIn, VehicleTypeOut, VehicleIn, VehicleOut, DriverIn, DriverOut, CardIn, TachographIn, SkziBlockIn, SkziFailureIn, SkziResolveIn
 from ..security import require_permission
 
 router = APIRouter(tags=["Справочники"])
@@ -41,6 +42,65 @@ def organizations(db: Session = Depends(get_db), user: User = Depends(require_pe
     if user.role.name != "Администратор":
         q = q.filter(Organization.id.in_(user.organization_scope or []))
     return q.order_by(Organization.name).all()
+
+
+DEFAULT_VEHICLE_TYPES = {
+    "truck": "Грузовой",
+    "tractor": "Тягач",
+    "car": "Легковой",
+    "van": "Газель / фургон",
+    "milk_tanker": "Молоковоз",
+    "excavator": "Экскаватор",
+    "bus": "Автобус",
+    "trailer": "Прицеп",
+    "other": "Другое",
+}
+
+
+def ensure_vehicle_type_defaults(db: Session):
+    for code, name in DEFAULT_VEHICLE_TYPES.items():
+        if not db.query(VehicleType).filter_by(code=code).first():
+            db.add(VehicleType(code=code, name=name))
+    db.commit()
+
+
+@router.get("/vehicle-types", response_model=list[VehicleTypeOut])
+def list_vehicle_types(db: Session = Depends(get_db), user: User = Depends(require_permission("vehicles", "view"))):
+    ensure_vehicle_type_defaults(db)
+    return db.query(VehicleType).order_by(VehicleType.name).all()
+
+
+@router.post("/vehicle-types", response_model=VehicleTypeOut)
+def add_vehicle_type(data: VehicleTypeIn, db: Session = Depends(get_db), user: User = Depends(require_permission("vehicles", "create"))):
+    name = data.name.strip()
+    if not name:
+        raise HTTPException(400, "Введите название типа транспортного средства")
+    if db.query(VehicleType).filter(VehicleType.name.ilike(name)).first():
+        raise HTTPException(409, "Такой тип транспортного средства уже существует")
+    obj = VehicleType(code="custom_" + uuid.uuid4().hex[:12], name=name)
+    db.add(obj)
+    db.add(AuditLog(user_id=user.id, action="create", entity_type="vehicle_type", details={"name": name}))
+    db.commit()
+    db.refresh(obj)
+    return obj
+
+
+@router.put("/vehicle-types/{code}", response_model=VehicleTypeOut)
+def update_vehicle_type(code: str, data: VehicleTypeIn, db: Session = Depends(get_db), user: User = Depends(require_permission("vehicles", "update"))):
+    obj = db.query(VehicleType).filter_by(code=code).first()
+    if not obj:
+        raise HTTPException(404, "Тип транспортного средства не найден")
+    name = data.name.strip()
+    if not name:
+        raise HTTPException(400, "Введите название типа транспортного средства")
+    duplicate = db.query(VehicleType).filter(VehicleType.name.ilike(name), VehicleType.code != code).first()
+    if duplicate:
+        raise HTTPException(409, "Такой тип транспортного средства уже существует")
+    obj.name = name
+    db.add(AuditLog(user_id=user.id, action="update", entity_type="vehicle_type", details={"code": code, "name": name}))
+    db.commit()
+    db.refresh(obj)
+    return obj
 
 
 @router.post("/organizations", response_model=OrganizationOut)
@@ -98,7 +158,7 @@ def update_vehicle(item_id: int, data: VehicleIn, db: Session = Depends(get_db),
     check_organization_access(user, data.organization_id)
     if not db.get(Organization, data.organization_id):
         raise HTTPException(400, "Организация не найдена")
-    allowed_types = {"truck", "tractor", "car", "van", "milk_tanker", "excavator", "bus", "trailer", "other"}
+    allowed_types = {item.code for item in db.query(VehicleType).all()}
     if data.vehicle_type not in allowed_types:
         raise HTTPException(400, "Неизвестный тип транспортного средства")
     for key, value in data.model_dump().items():
