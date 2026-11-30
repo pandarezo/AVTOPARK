@@ -337,6 +337,8 @@ async def recognize_vehicle_sts(file: UploadFile | None = File(None),
         uploads.insert(0, file)
     if not uploads:
         raise HTTPException(400, "Выберите хотя бы одну сторону СТС")
+    if len(uploads) > 2:
+        raise HTTPException(400, "Для СТС можно загрузить не более двух файлов — по одному на каждую сторону")
     allowed = {".pdf", ".jpg", ".jpeg", ".png", ".heic", ".heif"}
     recognized = []
     for upload in uploads[:2]:
