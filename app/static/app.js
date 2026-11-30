@@ -99,7 +99,7 @@ async function documents(openKeys=[],openDuplicateKeys=[]){
   const renderFile=(x,isCopy=false)=>`<div class="doc-file ${isCopy?'doc-copy':''}"><span class="file-icon">📄</span><div class="doc-file-main"><small>${esc(x.title.includes('сторона')?x.title:x.original_name)} · ${esc(x.original_name)}</small></div><div class="doc-file-actions">${(me.role==='Администратор'||me.permissions?.documents?.includes('download'))?`<a href="/documents/${x.id}/download" data-download-name="${esc(x.original_name)}">Скачать</a>`:''} ${(me.role==='Администратор'||me.permissions?.documents?.includes('update'))?`<button class="secondary" data-edit-doc="${x.id}" data-title="${esc(x.title)}" data-expires="${esc(x.expires_at||'')}">Изменить</button>`:''} ${canDeleteDocs?`<button class="secondary danger" data-trash-doc="${x.id}">${isCopy?'Удалить копию':'Удалить'}</button>`:''}</div></div>`;
   const folderGroups=[...groups.entries()].sort((a,b)=>a[1].type.localeCompare(b[1].type,'ru')||a[1].name.localeCompare(b[1].name,'ru'));
   const folderHtml=folderGroups.map(([key,g])=>{
-    const cards=[...g.items.values()].map(files=>{
+    const cards=[...g.items.entries()].map(([logicalKey,files])=>{
       const originals=files.filter(x=>!x.duplicate_of_id);
       const copies=files.filter(x=>!!x.duplicate_of_id);
       const first=originals[0]||files[0];
