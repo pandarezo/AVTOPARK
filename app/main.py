@@ -651,6 +651,17 @@ def update_warning_rule(rule_id: int, data: dict = Body(...), db: Session = Depe
     rule = db.get(WarningRule, rule_id)
     if not rule:
         raise HTTPException(404, "Правило не найдено")
+    if "entity_type" in data:
+        entity_type = str(data["entity_type"])
+        if entity_type not in {"card", "tachograph", "skzi", "document"}:
+            raise HTTPException(400, "Неизвестный тип объекта")
+        if db.query(WarningRule).filter(
+            WarningRule.entity_type == entity_type,
+            WarningRule.days_before == rule.days_before,
+            WarningRule.id != rule_id
+        ).first():
+            raise HTTPException(409, "Для этого типа объекта и срока правило уже существует")
+        rule.entity_type = entity_type
     if "days_before" in data:
         value = int(data["days_before"])
         if not 0 <= value <= 3650:
