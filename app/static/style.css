@@ -21,3 +21,5 @@ button.danger:hover{background:#ffe9e9}
 
 /* Sortable vehicle list headers */
 th[data-sort-key]{cursor:pointer;user-select:none}th[data-sort-key]:hover{color:var(--blue);background:#f7f9fd}.sort-arrow{color:var(--blue);font-size:10px;white-space:nowrap}
+
+.required-star{display:inline;color:#d93025;font-weight:700;margin-left:4px}.inline-create-actions{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:-4px}
