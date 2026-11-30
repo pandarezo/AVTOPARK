@@ -486,7 +486,7 @@ def is_camera_photo(content: bytes, suffix: str) -> bool:
             scanner_markers = ("camscanner", "adobe scan", "microsoft lens", "office lens", "genius scan", "scanner pro", "turboscan", "clear scan", "vflat")
             if any(marker in software for marker in scanner_markers):
                 return False
-            camera_keys = {"Make", "Model", "LensModel", "DateTimeOriginal", "ExposureTime", "FNumber", "ISOSpeedRatings", "GPSInfo"}
+            camera_keys = {"LensModel", "DateTimeOriginal", "ExposureTime", "FNumber", "ISOSpeedRatings", "GPSInfo", "CameraOwnerName"}
             if camera_keys.intersection(tags):
                 return True
             try:
@@ -503,7 +503,7 @@ def notify_photo_document(db: Session, document: Document, user, driver_name: st
     # Уведомляем только о фотографиях документов, а не о портретах водителей.
     recipients = db.query(User).all()
     for recipient in recipients:
-        if recipient.id == user.id or recipient.role.name not in {"Администратор", "Менеджер"}:
+        if recipient.role.name not in {"Администратор", "Менеджер"}:
             continue
         db.add(Notification(
             user_id=recipient.id,
