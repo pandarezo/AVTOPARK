@@ -31,6 +31,7 @@ class VehicleIn(BaseModel):
     sts_series: str | None = None
     sts_number: str | None = None
     manufacture_year: int | None = None
+    status: str = "Активен"
     organization_id: int
     note: str | None = None
 
