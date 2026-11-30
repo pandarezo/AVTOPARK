@@ -215,7 +215,10 @@ def _parse_sts(text: str):
     for index, line in enumerate(lines):
         if re.search(r"(СОБСТВЕННИК|ВЛАДЕЛЕЦ|НАИМЕНОВАНИЕ\s+СОБСТВЕННИКА)", line, re.IGNORECASE):
             value = re.split(r"[:：]", line, maxsplit=1)
-            candidate = value[1].strip() if len(value) > 1 else ""
+            candidate = value[1].strip() if len(value) > 1 else re.sub(
+                r"^(?:.*?)(?:СОБСТВЕННИК|ВЛАДЕЛЕЦ|НАИМЕНОВАНИЕ\\s+СОБСТВЕННИКА)\\s*(?:\\([^)]*\\))?\\s*[-–]?\\s*",
+                "", line, flags=re.IGNORECASE
+            ).strip()
             collected = [candidate] if candidate else []
             for following in lines[index + 1:index + 4]:
                 if not following:
