@@ -221,21 +221,21 @@ def dashboard(db: Session = Depends(get_db), user=Depends(require_permission("da
         if driver.license_expires_at:
             days = (driver.license_expires_at - today).days
             if -3650 <= days <= 60:
-                deadlines.append({"name": driver.full_name, "type": "Водительское удостоверение", "date": driver.license_expires_at.isoformat(), "days": days})
+                deadlines.append({"name": driver.full_name, "type": "Водительское удостоверение", "date": driver.license_expires_at.isoformat(), "days": days, "entity_type": "driver", "entity_id": driver.id})
 
     for card in cards:
         if card.expires_at:
             days = (card.expires_at - today).days
             if -3650 <= days <= 60:
                 driver = db.get(Driver, card.driver_id)
-                deadlines.append({"name": driver.full_name if driver else f"Карта #{card.id}", "type": "Карта водителя", "date": card.expires_at.isoformat(), "days": days})
+                deadlines.append({"name": driver.full_name if driver else f"Карта #{card.id}", "type": "Карта водителя", "date": card.expires_at.isoformat(), "days": days, "entity_type": "card", "entity_id": card.id})
 
     for tachograph in tachographs:
         if tachograph.calibration_due:
             days = (tachograph.calibration_due - today).days
             if -3650 <= days <= 60:
                 vehicle = db.get(Vehicle, tachograph.vehicle_id) if tachograph.vehicle_id else None
-                deadlines.append({"name": vehicle.plate_number if vehicle else tachograph.serial_number, "type": "Поверка тахографа", "date": tachograph.calibration_due.isoformat(), "days": days})
+                deadlines.append({"name": vehicle.plate_number if vehicle else tachograph.serial_number, "type": "Поверка тахографа", "date": tachograph.calibration_due.isoformat(), "days": days, "entity_type": "tachograph", "entity_id": tachograph.id})
 
     skzi_query = db.query(SkziBlock).filter(SkziBlock.status.in_(["active", "faulty"])).join(Tachograph, Tachograph.id == SkziBlock.tachograph_id).outerjoin(
         Vehicle, Vehicle.id == Tachograph.vehicle_id
@@ -259,6 +259,8 @@ def dashboard(db: Session = Depends(get_db), user=Depends(require_permission("da
                     "type": "Срок действия блока СКЗИ",
                     "date": block.expires_at.isoformat(),
                     "days": days,
+                    "entity_type": "skzi",
+                    "entity_id": block.id,
                 })
 
     deadlines.sort(key=lambda item: item["days"])
@@ -544,8 +546,8 @@ def postpone_notification(
 ):
     if user.role.name != "Администратор":
         raise HTTPException(403, "Откладывать уведомления может только администратор")
-    if days < 1 or days > 365:
-        raise HTTPException(400, "Срок отсрочки должен быть от 1 до 365 дней")
+    if days not in {1, 3, 7}:
+        raise HTTPException(400, "Можно отложить предупреждение только на 1, 3 или 7 дней")
     item = db.get(Notification, notification_id)
     if not item or item.is_hidden:
         raise HTTPException(404, "Уведомление не найдено")

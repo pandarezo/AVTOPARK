@@ -9,3 +9,5 @@
 .settings-tabs button{border:0;background:transparent;color:inherit;padding:10px 14px;border-radius:8px;cursor:pointer;font:inherit}
 .settings-tabs button.active{background:var(--accent, #e8eefc);font-weight:700}
 .brand small#brandVersion{display:block;margin-top:3px;font-size:11px;opacity:.78}
+
+.deadline-highlight{outline:2px solid var(--blue);outline-offset:-2px;background:#eef5ff!important;transition:background .2s}
