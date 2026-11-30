@@ -1,6 +1,6 @@
 import unittest
 
-from app.ocr import _parse_license
+from app.ocr import _parse_license, _parse_sts
 
 
 class DriverLicenseOcrParsingTests(unittest.TestCase):
@@ -19,6 +19,27 @@ class DriverLicenseOcrParsingTests(unittest.TestCase):
         self.assertIsNone(result["license_number"])
         self.assertIsNone(result["license_expires_at"])
 
+
+
+    def test_extracts_sts_series_number_and_company_owner(self):
+        result = _parse_sts(
+            "СВИДЕТЕЛЬСТВО О РЕГИСТРАЦИИ ТС\n"
+            "77 АА 123456\nСобственник: ООО ТРАНС АВТО\n"
+            "Адрес: Москва"
+        )
+        self.assertEqual(result["sts_series"], "77 АА")
+        self.assertEqual(result["sts_number"], "123456")
+        self.assertEqual(result["organization_name"], "ООО ТРАНС АВТО")
+
+    def test_sts_does_not_invent_organization_for_individual_owner(self):
+        result = _parse_sts(
+            "Свидетельство о регистрации\n77 АА 123456\n"
+            "Собственник: Иванов Иван Иванович\nАдрес: Москва"
+        )
+        self.assertEqual(result["sts_series"], "77 АА")
+        self.assertEqual(result["sts_number"], "123456")
+        self.assertIsNone(result["organization_name"])
+        self.assertEqual(result["recognized_owner"], "Иванов Иван Иванович")
 
 if __name__ == "__main__":
     unittest.main()

@@ -36,6 +36,8 @@ class Vehicle(Base):
     make_model: Mapped[str | None] = mapped_column(String(255), nullable=True)
     vehicle_type: Mapped[str] = mapped_column(String(40), default="truck")
     vin: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    sts_series: Mapped[str | None] = mapped_column(String(10), nullable=True)
+    sts_number: Mapped[str | None] = mapped_column(String(20), nullable=True)
     organization_id: Mapped[int] = mapped_column(ForeignKey("organizations.id"), index=True)
     note: Mapped[str | None] = mapped_column(Text, nullable=True)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)

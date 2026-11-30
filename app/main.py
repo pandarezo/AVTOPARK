@@ -10,7 +10,7 @@ from .models import Role, User, Document, AuditLog, Organization, Vehicle, Drive
 from .security import hash_password, current_user, require_permission
 from .routers import auth, core, trash
 from .version import APP_NAME, APP_VERSION, VERSION_DATE
-from .ocr import recognize_license
+from .ocr import recognize_license, recognize_sts
 import uuid
 import hashlib
 import json
@@ -32,6 +32,10 @@ def ensure_compat_schema():
         vehicle_columns = {column["name"] for column in inspector.get_columns("vehicles")}
         if "vehicle_type" not in vehicle_columns:
             connection.execute(text("ALTER TABLE vehicles ADD COLUMN vehicle_type VARCHAR(40) DEFAULT 'truck'"))
+        if "sts_series" not in vehicle_columns:
+            connection.execute(text("ALTER TABLE vehicles ADD COLUMN sts_series VARCHAR(10)"))
+        if "sts_number" not in vehicle_columns:
+            connection.execute(text("ALTER TABLE vehicles ADD COLUMN sts_number VARCHAR(20)"))
         notification_columns = {column["name"] for column in inspector.get_columns("notifications")}
         additions = {
             "entity_type": "VARCHAR(40)",
@@ -316,6 +320,34 @@ def document_is_accessible(db: Session, entity_type: str, entity_id: int, user) 
         return True
     return organization_id in (user.organization_scope or [])
 
+
+
+@app.post("/vehicles/sts/recognize")
+async def recognize_vehicle_sts(file: UploadFile = File(...),
+                                db: Session = Depends(get_db),
+                                user=Depends(current_user)):
+    permissions = user.role.permissions or {}
+    if user.role.name != "Администратор" and not (
+        "create" in permissions.get("vehicles", []) or "update" in permissions.get("vehicles", [])
+    ):
+        raise HTTPException(403, "Недостаточно прав для распознавания СТС")
+    suffix = Path(file.filename or "").suffix.lower()
+    if suffix not in {".pdf", ".jpg", ".jpeg", ".png", ".heic", ".heif"}:
+        raise HTTPException(400, "Поддерживаются PDF, JPG, JPEG, PNG, HEIC и HEIF")
+    content = await file.read(settings.max_upload_mb * 1024 * 1024 + 1)
+    if len(content) > settings.max_upload_mb * 1024 * 1024:
+        raise HTTPException(413, "Файл превышает допустимый размер")
+    try:
+        result = recognize_sts(content, suffix)
+    except Exception as exc:
+        raise HTTPException(422, "Не удалось распознать СТС. Проверьте формат и качество скана.") from exc
+    org_name = (result.get("organization_name") or "").strip()
+    if org_name:
+        match = db.query(Organization).filter(Organization.name.ilike(org_name)).first()
+        result["matched_organization"] = {"id": match.id, "name": match.name} if match else None
+    else:
+        result["matched_organization"] = None
+    return result
 
 
 @app.post("/drivers/{driver_id}/license/recognize")
