@@ -109,7 +109,10 @@ def update_vehicle_make(item_id: int, data: VehicleTypeIn, db: Session = Depends
     old_name = obj.name
     obj.name = name
     # Синхронизируем ранее введённые автомобили с переименованной записью справочника.
-    db.query(Vehicle).filter(Vehicle.make_model == old_name).update({Vehicle.make_model: name}, synchronize_session=False)
+    vehicle_query = db.query(Vehicle).filter(Vehicle.make_model == old_name)
+    if user.role.name != "Администратор":
+        vehicle_query = vehicle_query.filter(Vehicle.organization_id.in_(user.organization_scope or []))
+    vehicle_query.update({Vehicle.make_model: name}, synchronize_session=False)
     db.add(AuditLog(user_id=user.id, action="update", entity_type="vehicle_make", entity_id=obj.id, details={"old_name": old_name, "name": name}))
     db.commit()
     db.refresh(obj)
