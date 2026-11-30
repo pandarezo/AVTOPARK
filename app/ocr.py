@@ -3,7 +3,7 @@ import re
 from datetime import datetime
 import fitz
 import pytesseract
-from PIL import Image, ImageOps
+from PIL import Image, ImageOps, ImageFilter
 from pillow_heif import register_heif_opener
 
 register_heif_opener()
@@ -96,41 +96,142 @@ def recognize_license(content: bytes, suffix: str, progress_callback=None):
 
 
 
+def _projection_groups(values, threshold, max_gap=8):
+    active = [index for index, value in enumerate(values) if value >= threshold]
+    if not active:
+        return []
+    groups = []
+    start = previous = active[0]
+    for index in active[1:]:
+        if index - previous > max_gap:
+            groups.append((start, previous + 1))
+            start = index
+        previous = index
+    groups.append((start, previous + 1))
+    return groups
+
+
+def _crop_sts_regions(image: Image.Image):
+    """Выделяет карточки СТС на листе со сканами и отсекает белые поля."""
+    image = ImageOps.exif_transpose(image).convert("RGB")
+    scale = min(1.0, 1000 / max(image.size))
+    sample_size = (max(1, int(image.width * scale)), max(1, int(image.height * scale)))
+    sample = image.resize(sample_size, Image.Resampling.LANCZOS).convert("L")
+    pixels = list(sample.getdata())
+    width, height = sample.size
+    rows = [0] * height
+    columns = [0] * width
+    for y in range(height):
+        offset = y * width
+        count = 0
+        for x in range(width):
+            if pixels[offset + x] < 232:
+                count += 1
+                columns[x] += 1
+        rows[y] = count
+
+    row_groups = _projection_groups(rows, max(8, int(width * 0.012)), max_gap=max(5, height // 250))
+    candidates = []
+    for top, bottom in row_groups:
+        if bottom - top < height * 0.08:
+            continue
+        band_columns = columns
+        col_groups = _projection_groups(band_columns, max(8, int((bottom - top) * 0.012)),
+                                         max_gap=max(5, width // 250))
+        for left, right in col_groups:
+            if right - left < width * 0.08:
+                continue
+            area = (right - left) * (bottom - top)
+            if area < width * height * 0.025:
+                continue
+            candidates.append((left, top, right, bottom, area))
+
+    # Убираем вложенные/дублирующиеся области; для типового листа оставляем до двух сторон.
+    candidates.sort(key=lambda item: item[4], reverse=True)
+    selected = []
+    for candidate in candidates:
+        left, top, right, bottom, _ = candidate
+        if any(left >= x1 and top >= y1 and right <= x2 and bottom <= y2 for x1, y1, x2, y2, _ in selected):
+            continue
+        selected.append(candidate)
+    selected.sort(key=lambda item: (item[1], item[0]))
+    if len(selected) > 2:
+        selected = sorted(selected, key=lambda item: item[4], reverse=True)[:2]
+        selected.sort(key=lambda item: (item[1], item[0]))
+
+    regions = []
+    sx, sy = image.width / width, image.height / height
+    for left, top, right, bottom, _ in selected:
+        margin_x = max(4, int((right - left) * 0.025))
+        margin_y = max(4, int((bottom - top) * 0.025))
+        box = (
+            max(0, int(left * sx) - margin_x),
+            max(0, int(top * sy) - margin_y),
+            min(image.width, int(right * sx) + margin_x),
+            min(image.height, int(bottom * sy) + margin_y),
+        )
+        if box[2] > box[0] and box[3] > box[1]:
+            regions.append(image.crop(box))
+    return regions or [image]
+
+
+def _sts_ocr_text(image: Image.Image):
+    gray = ImageOps.autocontrast(ImageOps.grayscale(image))
+    scale = max(2, min(3, int(1800 / max(1, gray.width))))
+    enlarged = gray.resize((gray.width * scale, gray.height * scale), Image.Resampling.LANCZOS)
+    enlarged = ImageOps.autocontrast(enlarged.filter(ImageFilter.UnsharpMask(radius=2, percent=180, threshold=3)))
+    binary = enlarged.point(lambda value: 255 if value > 158 else 0)
+    outputs = []
+    for prepared in (enlarged, binary):
+        for psm in (6, 11):
+            outputs.append(pytesseract.image_to_string(prepared, lang="rus+eng", config=f"--oem 1 --psm {psm}"))
+    return "\n".join(outputs)
+
+
 def _parse_sts(text: str):
     normalized = text.replace("\r", "\n")
     compact = re.sub(r"\s+", " ", normalized).upper()
     series = number = None
-    # В СТС серия обычно состоит из двух цифр и двух букв, номер — из шести цифр.
-    match = re.search(r"(?<![А-ЯA-Z0-9])(\d{2})[ \-/]*([А-ЯA-Z]{2})[ \-/]*(\d{6})(?!\d)", compact)
-    if match:
-        latin_to_cyrillic = str.maketrans({
-            "A": "А", "B": "В", "C": "С", "E": "Е", "H": "Н",
-            "K": "К", "M": "М", "O": "О", "P": "Р", "T": "Т", "X": "Х"
-        })
-        series = match.group(1) + " " + match.group(2).translate(latin_to_cyrillic)
-        number = match.group(3)
-    else:
-        match = re.search(r"(?:СЕРИЯ|СЕР\.?)[^0-9]{0,8}(\d{2})[ \-/]*([А-ЯA-Z]{2}).{0,30}?(?:НОМЕР|№|N)[^0-9]{0,8}(\d{6})", compact)
+    latin_to_cyrillic = str.maketrans({
+        "A": "А", "B": "В", "C": "С", "E": "Е", "H": "Н",
+        "K": "К", "M": "М", "O": "О", "P": "Р", "T": "Т", "X": "Х"
+    })
+
+    # Встречаются как буквенные серии (77 АА), так и цифровые (99 02).
+    patterns = (
+        r"(?<![А-ЯA-Z0-9])(\d{2})\s*([А-ЯA-Z]{2})\s*(?:№|N[OО]?|#)?\s*(\d{6})(?!\d)",
+        r"(?<!\d)(\d{2})\s*(\d{2})\s*(?:№|N[OО]?|#)\s*(\d{6})(?!\d)",
+    )
+    for pattern in patterns:
+        match = re.search(pattern, compact)
         if match:
-            series = match.group(1) + " " + match.group(2)
-            number = match.group(3)
+            first, second, number = match.groups()
+            series = first + " " + second.translate(latin_to_cyrillic)
+            break
 
     lines = [re.sub(r"\s+", " ", line).strip(" :;,-") for line in normalized.splitlines()]
     owner = None
     for index, line in enumerate(lines):
         if re.search(r"(СОБСТВЕННИК|ВЛАДЕЛЕЦ|НАИМЕНОВАНИЕ\s+СОБСТВЕННИКА)", line, re.IGNORECASE):
             value = re.split(r"[:：]", line, maxsplit=1)
-            candidate = value[1].strip() if len(value) > 1 else ""
+            candidate = value[1].strip() if len(value) > 1 else re.sub(
+                r"^(?:.*?)(?:СОБСТВЕННИК|ВЛАДЕЛЕЦ|НАИМЕНОВАНИЕ\s+СОБСТВЕННИКА)\s*(?:\([^)]*\))?\s*[-–]?\s*",
+                "", line, flags=re.IGNORECASE
+            ).strip()
             collected = [candidate] if candidate else []
             for following in lines[index + 1:index + 4]:
-                if not following or re.search(r"(АДРЕС|МЕСТО\s+ЖИТЕЛЬСТВА|ОСОБЫЕ\s+ОТМЕТКИ|ГОСУДАРСТВЕННЫЙ\s+РЕГИСТРАЦИОННЫЙ|МАРКА|МОДЕЛЬ|VIN)", following, re.IGNORECASE):
+                if not following:
+                    continue
+                if re.search(r"(АДРЕС|МЕСТО\s+ЖИТЕЛЬСТВА|ОСОБЫЕ\s+ОТМЕТКИ|КОД\s+ПОДРАЗДЕЛЕНИЯ|ГОСУДАРСТВЕННЫЙ\s+РЕГИСТРАЦИОННЫЙ|МАРКА|МОДЕЛЬ|VIN)", following, re.IGNORECASE):
                     break
                 collected.append(following)
+                if len(" ".join(collected)) > 180:
+                    break
             owner = " ".join(collected).strip(" .,:;-") or None
             break
-    legal_entity = None
-    if owner and re.search(r"\b(ООО|АО|ПАО|ОАО|ЗАО|МУП|ГУП|ФГУП|ИП|НКО)\b|ИНДИВИДУАЛЬНЫЙ\s+ПРЕДПРИНИМАТЕЛЬ", owner, re.IGNORECASE):
-        legal_entity = owner[:255]
+
+    legal_form = r"\b(ООО|АО|ПАО|ОАО|ЗАО|МУП|ГУП|ФГУП|ИП|НКО|СПК|ССПК|КФХ|СХПК|ТСЖ|ЖСК|ГСК)\b|ИНДИВИДУАЛЬНЫЙ\s+ПРЕДПРИНИМАТЕЛЬ|ПОТРЕБИТЕЛЬСКИЙ\s+КООПЕРАТИВ"
+    legal_entity = owner[:255] if owner and re.search(legal_form, owner, re.IGNORECASE) else None
     return {
         "sts_series": series,
         "sts_number": number,
@@ -141,9 +242,16 @@ def _parse_sts(text: str):
 
 def recognize_sts(content: bytes, suffix: str):
     pages = _images_from_upload(content, suffix)
-    texts = [pytesseract.image_to_string(image, lang="rus+eng", config="--psm 6") for image in pages]
+    texts = []
+    regions_processed = 0
+    for page in pages:
+        regions = _crop_sts_regions(page)
+        for region in regions:
+            regions_processed += 1
+            texts.append(_sts_ocr_text(region))
     combined = "\n".join(texts)
     result = _parse_sts(combined)
-    result["recognized_text"] = combined[:12000]
+    result["recognized_text"] = combined[:16000]
     result["pages_processed"] = len(pages)
+    result["sides_processed"] = regions_processed
     return result

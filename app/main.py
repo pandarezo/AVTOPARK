@@ -323,7 +323,8 @@ def document_is_accessible(db: Session, entity_type: str, entity_id: int, user) 
 
 
 @app.post("/vehicles/sts/recognize")
-async def recognize_vehicle_sts(file: UploadFile = File(...),
+async def recognize_vehicle_sts(file: UploadFile | None = File(None),
+                                files: list[UploadFile] | None = File(None),
                                 db: Session = Depends(get_db),
                                 user=Depends(current_user)):
     permissions = user.role.permissions or {}
@@ -331,16 +332,32 @@ async def recognize_vehicle_sts(file: UploadFile = File(...),
         "create" in permissions.get("vehicles", []) or "update" in permissions.get("vehicles", [])
     ):
         raise HTTPException(403, "Недостаточно прав для распознавания СТС")
-    suffix = Path(file.filename or "").suffix.lower()
-    if suffix not in {".pdf", ".jpg", ".jpeg", ".png", ".heic", ".heif"}:
-        raise HTTPException(400, "Поддерживаются PDF, JPG, JPEG, PNG, HEIC и HEIF")
-    content = await file.read(settings.max_upload_mb * 1024 * 1024 + 1)
-    if len(content) > settings.max_upload_mb * 1024 * 1024:
-        raise HTTPException(413, "Файл превышает допустимый размер")
-    try:
-        result = recognize_sts(content, suffix)
-    except Exception as exc:
-        raise HTTPException(422, "Не удалось распознать СТС. Проверьте формат и качество скана.") from exc
+    uploads = list(files or [])
+    if file is not None:
+        uploads.insert(0, file)
+    if not uploads:
+        raise HTTPException(400, "Выберите хотя бы одну сторону СТС")
+    if len(uploads) > 2:
+        raise HTTPException(400, "Для СТС можно загрузить не более двух файлов — по одному на каждую сторону")
+    allowed = {".pdf", ".jpg", ".jpeg", ".png", ".heic", ".heif"}
+    recognized = []
+    for upload in uploads[:2]:
+        suffix = Path(upload.filename or "").suffix.lower()
+        if suffix not in allowed:
+            raise HTTPException(400, "Поддерживаются PDF, JPG, JPEG, PNG, HEIC и HEIF")
+        content = await upload.read(settings.max_upload_mb * 1024 * 1024 + 1)
+        if len(content) > settings.max_upload_mb * 1024 * 1024:
+            raise HTTPException(413, "Файл превышает допустимый размер")
+        try:
+            recognized.append(recognize_sts(content, suffix))
+        except Exception as exc:
+            raise HTTPException(422, "Не удалось распознать СТС. Проверьте формат и качество скана.") from exc
+    combined_text = "\n".join(item.get("recognized_text", "") for item in recognized)
+    from .ocr import _parse_sts
+    result = _parse_sts(combined_text)
+    result["recognized_text"] = combined_text[:16000]
+    result["pages_processed"] = sum(item.get("pages_processed", 0) for item in recognized)
+    result["sides_processed"] = sum(item.get("sides_processed", 0) for item in recognized)
     org_name = (result.get("organization_name") or "").strip()
     if org_name:
         match = db.query(Organization).filter(Organization.name.ilike(org_name)).first()
