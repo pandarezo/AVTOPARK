@@ -679,6 +679,13 @@ def update_warning_rule(rule_id: int, data: dict = Body(...), db: Session = Depe
         rule.responsible_user_id = int(value) if value else None
     if "is_active" in data:
         rule.is_active = bool(data["is_active"])
+    conflict = db.query(WarningRule).filter(
+        WarningRule.entity_type == rule.entity_type,
+        WarningRule.days_before == rule.days_before,
+        WarningRule.id != rule_id
+    ).first()
+    if conflict:
+        raise HTTPException(409, "Для этого типа объекта и срока правило уже существует")
     db.commit()
     return {"status": "ok"}
 
