@@ -2,7 +2,7 @@ from fastapi import APIRouter, Depends, HTTPException
 import uuid
 from sqlalchemy.orm import Session
 from ..db import get_db
-from ..models import Organization, Vehicle, VehicleType, Driver, DriverCard, Tachograph, SkziBlock, Notification, AuditLog, User
+from ..models import Organization, Vehicle, VehicleType, VehicleMakeModel, Driver, DriverCard, Tachograph, SkziBlock, Notification, AuditLog, User
 from ..schemas import OrganizationIn, OrganizationOut, VehicleTypeIn, VehicleTypeOut, VehicleIn, VehicleOut, DriverIn, DriverOut, CardIn, TachographIn, SkziBlockIn, SkziFailureIn, SkziResolveIn
 from ..security import require_permission
 
@@ -62,6 +62,49 @@ def ensure_vehicle_type_defaults(db: Session):
         if not db.query(VehicleType).filter_by(code=code).first():
             db.add(VehicleType(code=code, name=name))
     db.commit()
+
+
+@router.get("/vehicle-makes")
+def list_vehicle_makes(db: Session = Depends(get_db), user: User = Depends(require_permission("vehicles", "view"))):
+    return [{"id": item.id, "name": item.name} for item in db.query(VehicleMakeModel).order_by(VehicleMakeModel.name).all()]
+
+
+@router.post("/vehicle-makes")
+def add_vehicle_make(data: VehicleTypeIn, db: Session = Depends(get_db), user: User = Depends(require_permission("vehicles", "create"))):
+    name = data.name.strip()
+    if not name:
+        raise HTTPException(400, "Введите марку и модель автомобиля")
+    existing = db.query(VehicleMakeModel).filter(VehicleMakeModel.name.ilike(name)).first()
+    if existing:
+        raise HTTPException(409, "Такая марка/модель уже существует")
+    obj = VehicleMakeModel(name=name)
+    db.add(obj)
+    db.flush()
+    db.add(AuditLog(user_id=user.id, action="create", entity_type="vehicle_make", entity_id=obj.id))
+    db.commit()
+    db.refresh(obj)
+    return {"id": obj.id, "name": obj.name}
+
+
+@router.put("/vehicle-makes/{item_id}")
+def update_vehicle_make(item_id: int, data: VehicleTypeIn, db: Session = Depends(get_db), user: User = Depends(require_permission("vehicles", "update"))):
+    obj = db.get(VehicleMakeModel, item_id)
+    if not obj:
+        raise HTTPException(404, "Марка/модель не найдена")
+    name = data.name.strip()
+    if not name:
+        raise HTTPException(400, "Введите марку и модель автомобиля")
+    duplicate = db.query(VehicleMakeModel).filter(VehicleMakeModel.name.ilike(name), VehicleMakeModel.id != item_id).first()
+    if duplicate:
+        raise HTTPException(409, "Такая марка/модель уже существует")
+    old_name = obj.name
+    obj.name = name
+    # Синхронизируем ранее введённые автомобили с переименованной записью справочника.
+    db.query(Vehicle).filter(Vehicle.make_model == old_name).update({Vehicle.make_model: name}, synchronize_session=False)
+    db.add(AuditLog(user_id=user.id, action="update", entity_type="vehicle_make", entity_id=obj.id, details={"old_name": old_name, "name": name}))
+    db.commit()
+    db.refresh(obj)
+    return {"id": obj.id, "name": obj.name}
 
 
 @router.get("/vehicle-types", response_model=list[VehicleTypeOut])
