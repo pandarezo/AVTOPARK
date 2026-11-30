@@ -43,7 +43,12 @@ def _can_delete(user, entity_type):
     if user.role.name == "Администратор":
         return
     permissions = user.role.permissions or {}
-    if "delete" not in permissions.get(MODULES[entity_type], []):
+    allowed = "delete" in permissions.get(MODULES[entity_type], [])
+    # Удаление документов — обратимое действие через корзину; разрешаем его
+    # сотрудникам, которым уже разрешено редактировать документы.
+    if entity_type == "document":
+        allowed = allowed or "update" in permissions.get("documents", [])
+    if not allowed:
         raise HTTPException(403, "Недостаточно прав для удаления")
 
 
