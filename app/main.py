@@ -3,6 +3,13 @@ from fastapi import FastAPI, Depends, UploadFile, File, HTTPException, Body
 from fastapi.responses import FileResponse, HTMLResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from datetime import date, datetime, timedelta
+from io import BytesIO
+from PIL import Image, ExifTags
+try:
+    from pillow_heif import register_heif_opener
+    register_heif_opener()
+except Exception:
+    pass
 from sqlalchemy.orm import Session
 from sqlalchemy import inspect, text
 from .db import Base, engine, get_db, settings, SessionLocal
@@ -38,6 +45,8 @@ def ensure_compat_schema():
             connection.execute(text("ALTER TABLE vehicles ADD COLUMN sts_number VARCHAR(20)"))
         if "manufacture_year" not in vehicle_columns:
             connection.execute(text("ALTER TABLE vehicles ADD COLUMN manufacture_year INTEGER"))
+        if "status" not in vehicle_columns:
+            connection.execute(text("ALTER TABLE vehicles ADD COLUMN status VARCHAR(80) NOT NULL DEFAULT 'Активен'"))
         notification_columns = {column["name"] for column in inspector.get_columns("notifications")}
         additions = {
             "entity_type": "VARCHAR(40)",
@@ -465,6 +474,49 @@ def preview_document(document_id: int, db: Session = Depends(get_db),
     return FileResponse(path, media_type=doc.mime_type, headers={"Content-Disposition": "inline"})
 
 
+def is_camera_photo(content: bytes, suffix: str) -> bool:
+    """Detect a camera-originated document photo from EXIF; scanner exports are excluded."""
+    if suffix not in {".jpg", ".jpeg", ".png", ".heic", ".heif"}:
+        return False
+    try:
+        with Image.open(BytesIO(content)) as image:
+            exif = image.getexif()
+            tags = {ExifTags.TAGS.get(key, str(key)): value for key, value in exif.items()}
+            software = str(tags.get("Software", "")).casefold()
+            scanner_markers = ("camscanner", "adobe scan", "microsoft lens", "office lens", "genius scan", "scanner pro", "turboscan", "clear scan", "vflat")
+            if any(marker in software for marker in scanner_markers):
+                return False
+            camera_keys = {"Make", "Model", "LensModel", "DateTimeOriginal", "ExposureTime", "FNumber", "ISOSpeedRatings", "GPSInfo"}
+            if camera_keys.intersection(tags):
+                return True
+            try:
+                exif_ifd = exif.get_ifd(ExifTags.IFD.Exif)
+                nested = {ExifTags.TAGS.get(key, str(key)): value for key, value in exif_ifd.items()}
+                return bool(camera_keys.intersection(nested))
+            except Exception:
+                return False
+    except Exception:
+        return False
+
+
+def notify_photo_document(db: Session, document: Document, user, driver_name: str | None = None):
+    # Уведомляем только о фотографиях документов, а не о портретах водителей.
+    recipients = db.query(User).all()
+    for recipient in recipients:
+        if recipient.id == user.id or recipient.role.name not in {"Администратор", "Менеджер"}:
+            continue
+        db.add(Notification(
+            user_id=recipient.id,
+            assigned_to=recipient.id,
+            title="Загружена фотография документа",
+            message=f"Вместо скана прикреплена фотография документа «{document.title}» ({document.original_name})."
+                    + (f" Водитель: {driver_name}." if driver_name else ""),
+            category="document_photo",
+            entity_type="document",
+            entity_id=document.id,
+        ))
+
+
 @app.post("/documents", dependencies=[Depends(require_permission("documents","create"))])
 async def upload_document(entity_type: str, entity_id: int, title: str,
                           expires_at: date | None = None, document_group_id: str | None = None,
@@ -480,6 +532,7 @@ async def upload_document(entity_type: str, entity_id: int, title: str,
     if len(content) > settings.max_upload_mb * 1024 * 1024:
         raise HTTPException(413, "Файл превышает допустимый размер")
     mime_type = mime_by_suffix[suffix]
+    is_photo = is_camera_photo(content, suffix) and title.casefold() != "фото водителя"
     stored = f"{uuid.uuid4().hex}{suffix}"
     Path(settings.storage_dir, stored).write_bytes(content)
     doc = Document(title=title, original_name=file.filename or stored, stored_name=stored,
@@ -487,8 +540,14 @@ async def upload_document(entity_type: str, entity_id: int, title: str,
                    entity_id=entity_id, document_group_id=document_group_id, expires_at=expires_at, uploaded_by=user.id)
     db.add(doc); db.flush()
     db.add(AuditLog(user_id=user.id, action="upload", entity_type="document", entity_id=doc.id))
+    if is_photo:
+        driver_name = None
+        if entity_type == "driver":
+            driver = db.get(Driver, entity_id)
+            driver_name = driver.full_name if driver else None
+        notify_photo_document(db, doc, user, driver_name)
     db.commit()
-    return {"id":doc.id,"title":doc.title,"filename":doc.original_name}
+    return {"id":doc.id,"title":doc.title,"filename":doc.original_name,"photo_detected":is_photo}
 
 
 @app.put("/documents/{document_id}")
@@ -565,6 +624,8 @@ def notification_is_accessible(db: Session, notification: Notification, user) ->
         return True
     if notification.assigned_to != user.id or not notification.entity_type or notification.entity_id is None:
         return False
+    if notification.category == "document_photo":
+        return True
     if notification.entity_type == "document":
         doc = db.get(Document, notification.entity_id)
         return bool(doc and document_is_accessible(db, doc.entity_type, doc.entity_id, user))
