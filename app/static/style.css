@@ -18,3 +18,6 @@ button.danger:hover{background:#ffe9e9}
 
 
 .doc-duplicates{margin:8px 0 4px 28px;padding:8px 10px;border:1px dashed var(--line);border-radius:8px;background:#fafbfc}.doc-duplicates>summary{cursor:pointer;color:var(--muted);font-size:12px}.doc-file.doc-copy{background:#fbfbfc;padding-left:8px}.doc-file-actions button{white-space:nowrap}
+
+/* Sortable vehicle list headers */
+th[data-sort-key]{cursor:pointer;user-select:none}th[data-sort-key]:hover{color:var(--blue);background:#f7f9fd}.sort-arrow{color:var(--blue);font-size:10px;white-space:nowrap}

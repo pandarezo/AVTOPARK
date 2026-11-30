@@ -264,24 +264,63 @@ def list_trash(db: Session = Depends(get_db), user: User = Depends(current_user)
     return list(grouped.values())
 
 
+def _restore_preflight(db, items):
+    """Проверяет конфликты до вставки любой записи из группы."""
+    batch_keys = {(item.entity_type, item.entity_id) for item in items}
+    table_to_type = {model.__tablename__: kind for kind, model in ENTITY_MODELS.items()}
+    field_labels = {
+        "name": "название", "plate_number": "госномер",
+        "card_number": "номер карты", "serial_number": "серийный номер",
+        "stored_name": "имя файла",
+    }
+    for item in sorted(items, key=lambda x: (RESTORE_ORDER.get(x.entity_type, 9), x.sequence)):
+        model = ENTITY_MODELS.get(item.entity_type)
+        if model is None:
+            raise HTTPException(409, f"Нельзя восстановить «{item.title}»: неизвестный тип записи.")
+        payload = item.payload or {}
+        if db.get(model, item.entity_id) is not None:
+            raise HTTPException(409, f"Нельзя восстановить «{item.title}»: запись с таким ID уже существует.")
+        for column in model.__table__.columns:
+            value = payload.get(column.name)
+            if value is None:
+                continue
+            if column.unique:
+                existing = db.query(model).filter(getattr(model, column.name) == value).first()
+                if existing is not None:
+                    label = field_labels.get(column.name, column.name)
+                    raise HTTPException(409, f"Нельзя восстановить «{item.title}»: {label} «{value}» уже используется записью «{_title(item.entity_type, existing)}».")
+            for foreign_key in column.foreign_keys:
+                target_table = foreign_key.column.table.name
+                target_type = table_to_type.get(target_table)
+                target_id = value
+                if target_type and (target_type, target_id) in batch_keys:
+                    continue
+                target_model = next((m for m in ENTITY_MODELS.values() if m.__tablename__ == target_table), None)
+                if target_model is not None and db.get(target_model, target_id) is None:
+                    raise HTTPException(409, f"Нельзя восстановить «{item.title}»: связанная запись «{target_table} #{target_id}» отсутствует.")
+    return True
+
+
 @router.post("/trash/{batch_id}/restore")
 def restore_trash(batch_id: str, db: Session = Depends(get_db), user: User = Depends(current_user)):
     _admin(user)
     items = db.query(TrashItem).filter(TrashItem.batch_id == batch_id).all()
     if not items:
         raise HTTPException(404, "Запись в корзине не найдена или срок хранения истёк")
+    ordered = sorted(items, key=lambda x: (RESTORE_ORDER.get(x.entity_type, 9), x.sequence))
     try:
-        for item in sorted(items, key=lambda x: (RESTORE_ORDER.get(x.entity_type, 9), x.sequence)):
+        _restore_preflight(db, ordered)
+        current_item = None
+        for item in ordered:
+            current_item = item
             model = ENTITY_MODELS[item.entity_type]
-            payload = dict(item.payload)
+            payload = dict(item.payload or {})
             for column in model.__table__.columns:
                 value = payload.get(column.name)
                 if value is not None and isinstance(column.type, DateTime):
                     payload[column.name] = datetime.fromisoformat(value)
                 elif value is not None and isinstance(column.type, Date):
                     payload[column.name] = date.fromisoformat(value)
-            if db.get(model, item.entity_id):
-                raise HTTPException(409, f"Нельзя восстановить: запись {item.title} уже существует")
             db.add(model(**payload))
             db.flush()
         for item in items:
@@ -293,12 +332,12 @@ def restore_trash(batch_id: str, db: Session = Depends(get_db), user: User = Dep
         raise
     except IntegrityError:
         db.rollback()
-        raise HTTPException(409, "Нельзя восстановить запись: её уникальные данные уже используются. Новые записи не изменены.")
+        title = current_item.title if "current_item" in locals() and current_item else "связанную запись"
+        raise HTTPException(409, f"Не удалось восстановить «{title}»: конфликт ограничений базы данных. Корзина и существующие записи не изменены.")
     except Exception:
         db.rollback()
         raise
     return {"status": "restored", "items": len(items)}
-
 
 @router.delete("/trash/{batch_id}")
 def permanently_delete(batch_id: str, db: Session = Depends(get_db), user: User = Depends(current_user)):
