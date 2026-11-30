@@ -98,6 +98,51 @@ class TrashTests(unittest.TestCase):
         self.assertIsNotNone(self.db.get(Tachograph, tach.id))
         self.assertIsNotNone(self.db.get(SkziBlock, block.id))
 
+    def test_driver_without_documents_restores_with_related_card(self):
+        org = Organization(name="Организация без документов")
+        self.db.add(org)
+        self.db.flush()
+        driver = Driver(full_name="Водитель без документов", organization_id=org.id, created_by_user_id=self.user.id)
+        self.db.add(driver)
+        self.db.flush()
+        card = DriverCard(driver_id=driver.id, card_number="CARD-NODOC-001")
+        self.db.add(card)
+        self.db.commit()
+
+        result = move_to_trash("driver", driver.id, self.db, self.user)
+        self.assertEqual(result["items"], 2)
+        restored = restore_trash(result["batch_id"], self.db, self.user)
+        self.assertEqual(restored["items"], 2)
+        self.assertIsNotNone(self.db.get(Driver, driver.id))
+        self.assertIsNotNone(self.db.get(DriverCard, card.id))
+        self.assertEqual(self.db.query(TrashItem).filter_by(batch_id=result["batch_id"]).count(), 0)
+
+    def test_restore_unique_conflict_keeps_entire_batch_in_trash(self):
+        org = Organization(name="Организация конфликта")
+        self.db.add(org)
+        self.db.flush()
+        driver = Driver(full_name="Водитель с конфликтом", organization_id=org.id, created_by_user_id=self.user.id)
+        self.db.add(driver)
+        self.db.flush()
+        card = DriverCard(driver_id=driver.id, card_number="CARD-CONFLICT-001")
+        self.db.add(card)
+        self.db.commit()
+
+        result = move_to_trash("driver", driver.id, self.db, self.user)
+        replacement_driver = Driver(full_name="Другой водитель", organization_id=org.id, created_by_user_id=self.user.id)
+        self.db.add(replacement_driver)
+        self.db.flush()
+        self.db.add(DriverCard(driver_id=replacement_driver.id, card_number="CARD-CONFLICT-001"))
+        self.db.commit()
+
+        with self.assertRaises(HTTPException) as error:
+            restore_trash(result["batch_id"], self.db, self.user)
+        self.assertEqual(error.exception.status_code, 409)
+        self.assertIn("номер карты", error.exception.detail)
+        self.assertEqual(self.db.query(TrashItem).filter_by(batch_id=result["batch_id"]).count(), 2)
+        self.assertIsNone(self.db.get(Driver, driver.id))
+        self.assertIsNotNone(self.db.get(Driver, replacement_driver.id))
+
     def test_organization_with_linked_records_cannot_be_deleted(self):
         org = Organization(name="Связанная организация")
         self.db.add(org)
