@@ -115,6 +115,27 @@ def add_organization(data: OrganizationIn, db: Session = Depends(get_db), user: 
 
 
 
+@router.post("/organizations/quick", response_model=OrganizationOut)
+def add_quick_organization(data: OrganizationIn, db: Session = Depends(get_db), user: User = Depends(require_permission("vehicles", "create"))):
+    name = data.name.strip()
+    if not name:
+        raise HTTPException(400, "Введите название организации")
+    existing = db.query(Organization).filter(Organization.name.ilike(name)).first()
+    if existing:
+        raise HTTPException(409, "Организация с таким названием уже существует")
+    obj = Organization(name=name, inn=data.inn, note=data.note)
+    db.add(obj)
+    db.flush()
+    if user.role.name != "Администратор":
+        scope = list(user.organization_scope or [])
+        scope.append(obj.id)
+        user.organization_scope = scope
+    db.add(AuditLog(user_id=user.id, action="create", entity_type="organization", entity_id=obj.id, details={"source": "vehicle_card"}))
+    db.commit()
+    db.refresh(obj)
+    return obj
+
+
 @router.put("/organizations/{item_id}", response_model=OrganizationOut)
 def update_organization(item_id: int, data: OrganizationIn, db: Session = Depends(get_db), user: User = Depends(require_permission("organizations", "update"))):
     obj = db.get(Organization, item_id)
