@@ -77,7 +77,7 @@ async function warningSettings(){
   <div class="panel"><p class="muted">По умолчанию создаются предупреждения за 30 дней с повтором раз в 7 дней. Если срок уже прошёл, предупреждение продолжает повторяться с заданным интервалом. Отсчёт выполняется при открытии главной страницы.</p></div>`;
   $('#ruleForm').onsubmit=async e=>{e.preventDefault();const d=Object.fromEntries(new FormData(e.target));d.days_before=Number(d.days_before);d.repeat_every_days=Number(d.repeat_every_days);d.responsible_user_id=d.responsible_user_id?Number(d.responsible_user_id):null;try{await api('/warning-rules',{method:'POST',body:d});toast('Правило добавлено');await settingsPage('warnings')}catch(err){toast(err.message)}};
   document.querySelectorAll('[data-toggle-rule]').forEach(b=>b.onclick=async()=>{await api('/warning-rules/'+b.dataset.toggleRule,{method:'PUT',body:{is_active:b.dataset.active!=='true'}});await settingsPage('warnings')});
-  document.querySelectorAll('[data-delete-rule]').forEach(b=>b.onclick=async()=>{if(!confirm('Удалить правило предупреждений?'))return;await api('/warning-rules/'+b.dataset.deleteRule,{method:'DELETE'});await warningSettings()});
+  document.querySelectorAll('[data-delete-rule]').forEach(b=>b.onclick=async()=>{if(!confirm('Удалить правило предупреждений?'))return;await api('/warning-rules/'+b.dataset.deleteRule,{method:'DELETE'});await settingsPage('warnings')});
 }
 
 
