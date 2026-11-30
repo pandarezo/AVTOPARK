@@ -30,6 +30,7 @@ class VehicleIn(BaseModel):
     vin: str | None = None
     sts_series: str | None = None
     sts_number: str | None = None
+    manufacture_year: int | None = None
     organization_id: int
     note: str | None = None
 
