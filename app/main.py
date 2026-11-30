@@ -8,10 +8,11 @@ from sqlalchemy import inspect, text
 from .db import Base, engine, get_db, settings, SessionLocal
 from .models import Role, User, Document, AuditLog, Organization, Vehicle, Driver, DriverCard, Tachograph, SkziBlock, Notification, WarningRule
 from .security import hash_password, current_user, require_permission
-from .routers import auth, core
+from .routers import auth, core, trash
 from .version import APP_NAME, APP_VERSION, VERSION_DATE
 from .ocr import recognize_license
 import uuid
+import hashlib
 import json
 import queue
 import threading
@@ -93,6 +94,7 @@ def bootstrap():
 bootstrap()
 app.include_router(auth.router)
 app.include_router(core.router)
+app.include_router(trash.router)
 app.mount("/static", StaticFiles(directory=str(Path(__file__).parent / "static")), name="static")
 
 @app.get("/app", response_class=HTMLResponse)
@@ -480,9 +482,35 @@ def download_document(document_id: int, db: Session = Depends(get_db),
 
 @app.get("/documents")
 def list_documents(db: Session = Depends(get_db), user=Depends(require_permission("documents", "view"))):
-    docs = db.query(Document).order_by(Document.created_at.desc()).all()
+    docs = db.query(Document).order_by(Document.created_at.asc(), Document.id.asc()).all()
     docs = [d for d in docs if document_is_accessible(db, d.entity_type, d.entity_id, user)]
-    return [{"id": d.id, "title": d.title, "original_name": d.original_name, "entity_type": d.entity_type, "entity_id": d.entity_id, "document_group_id": d.document_group_id, "expires_at": d.expires_at.isoformat() if d.expires_at else None, "created_at": d.created_at.isoformat()} for d in docs]
+    hashes = {}
+    duplicate_of = {}
+    for doc in docs:
+        path = Path(settings.storage_dir, doc.stored_name)
+        if not path.is_file():
+            continue
+        try:
+            digest = hashlib.sha256(path.read_bytes()).hexdigest()
+        except OSError:
+            continue
+        key = (doc.entity_type, doc.entity_id, digest)
+        if key in hashes:
+            duplicate_of[doc.id] = hashes[key]
+        else:
+            hashes[key] = doc.id
+    duplicate_counts = {}
+    for original_id in duplicate_of.values():
+        duplicate_counts[original_id] = duplicate_counts.get(original_id, 0) + 1
+    return [{
+        "id": d.id, "title": d.title, "original_name": d.original_name,
+        "entity_type": d.entity_type, "entity_id": d.entity_id,
+        "document_group_id": d.document_group_id,
+        "duplicate_of_id": duplicate_of.get(d.id),
+        "duplicate_count": duplicate_counts.get(d.id, 0),
+        "expires_at": d.expires_at.isoformat() if d.expires_at else None,
+        "created_at": d.created_at.isoformat()
+    } for d in docs]
 
 
 def notification_is_accessible(db: Session, notification: Notification, user) -> bool:
@@ -623,6 +651,17 @@ def update_warning_rule(rule_id: int, data: dict = Body(...), db: Session = Depe
     rule = db.get(WarningRule, rule_id)
     if not rule:
         raise HTTPException(404, "Правило не найдено")
+    if "entity_type" in data:
+        entity_type = str(data["entity_type"])
+        if entity_type not in {"card", "tachograph", "skzi", "document"}:
+            raise HTTPException(400, "Неизвестный тип объекта")
+        if db.query(WarningRule).filter(
+            WarningRule.entity_type == entity_type,
+            WarningRule.days_before == rule.days_before,
+            WarningRule.id != rule_id
+        ).first():
+            raise HTTPException(409, "Для этого типа объекта и срока правило уже существует")
+        rule.entity_type = entity_type
     if "days_before" in data:
         value = int(data["days_before"])
         if not 0 <= value <= 3650:
@@ -640,6 +679,13 @@ def update_warning_rule(rule_id: int, data: dict = Body(...), db: Session = Depe
         rule.responsible_user_id = int(value) if value else None
     if "is_active" in data:
         rule.is_active = bool(data["is_active"])
+    conflict = db.query(WarningRule).filter(
+        WarningRule.entity_type == rule.entity_type,
+        WarningRule.days_before == rule.days_before,
+        WarningRule.id != rule_id
+    ).first()
+    if conflict:
+        raise HTTPException(409, "Для этого типа объекта и срока правило уже существует")
     db.commit()
     return {"status": "ok"}
 
