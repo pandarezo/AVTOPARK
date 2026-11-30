@@ -67,17 +67,17 @@ DEFAULT_VEHICLE_STATUSES = ("Активен", "Продан", "Списан")
 
 
 def ensure_vehicle_status_defaults(db: Session):
-    existing = {item.name.casefold() for item in db.query(VehicleStatus).all()}
-    for name in DEFAULT_VEHICLE_STATUSES:
-        if name.casefold() not in existing:
-            db.add(VehicleStatus(name=name))
-    db.commit()
+    # Заполняем стартовый набор только один раз: пользователь может переименовывать статусы.
+    if db.query(VehicleStatus).count() == 0:
+        for name in DEFAULT_VEHICLE_STATUSES:
+            db.add(VehicleStatus(name=name, is_default=(name == "Активен")))
+        db.commit()
 
 
 @router.get("/vehicle-statuses")
 def list_vehicle_statuses(db: Session = Depends(get_db), user: User = Depends(require_permission("vehicles", "view"))):
     ensure_vehicle_status_defaults(db)
-    return [{"id": item.id, "name": item.name} for item in db.query(VehicleStatus).order_by(VehicleStatus.name).all()]
+    return [{"id": item.id, "name": item.name, "is_default": item.is_default} for item in db.query(VehicleStatus).order_by(VehicleStatus.name).all()]
 
 
 @router.post("/vehicle-statuses")
@@ -93,7 +93,7 @@ def add_vehicle_status(data: VehicleTypeIn, db: Session = Depends(get_db), user:
     db.add(AuditLog(user_id=user.id, action="create", entity_type="vehicle_status", entity_id=obj.id, details={"name": name}))
     db.commit()
     db.refresh(obj)
-    return {"id": obj.id, "name": obj.name}
+    return {"id": obj.id, "name": obj.name, "is_default": obj.is_default}
 
 
 @router.put("/vehicle-statuses/{item_id}")
@@ -168,7 +168,7 @@ def update_vehicle_make(item_id: int, data: VehicleTypeIn, db: Session = Depends
     db.add(AuditLog(user_id=user.id, action="update", entity_type="vehicle_make", entity_id=obj.id, details={"old_name": old_name, "name": name}))
     db.commit()
     db.refresh(obj)
-    return {"id": obj.id, "name": obj.name}
+    return {"id": obj.id, "name": obj.name, "is_default": obj.is_default}
 
 
 @router.get("/vehicle-types", response_model=list[VehicleTypeOut])
