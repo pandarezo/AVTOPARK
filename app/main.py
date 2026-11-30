@@ -25,6 +25,9 @@ Base.metadata.create_all(bind=engine)
 def ensure_compat_schema():
     inspector = inspect(engine)
     with engine.begin() as connection:
+        document_columns = {column["name"] for column in inspector.get_columns("documents")}
+        if "document_group_id" not in document_columns:
+            connection.execute(text("ALTER TABLE documents ADD COLUMN document_group_id VARCHAR(64)"))
         vehicle_columns = {column["name"] for column in inspector.get_columns("vehicles")}
         if "vehicle_type" not in vehicle_columns:
             connection.execute(text("ALTER TABLE vehicles ADD COLUMN vehicle_type VARCHAR(40) DEFAULT 'truck'"))
@@ -414,7 +417,8 @@ async def import_business_data(file: UploadFile = File(...), mode: str = "append
 
 @app.post("/documents", dependencies=[Depends(require_permission("documents","create"))])
 async def upload_document(entity_type: str, entity_id: int, title: str,
-                          expires_at: date | None = None, file: UploadFile = File(...), db: Session = Depends(get_db),
+                          expires_at: date | None = None, document_group_id: str | None = None,
+                          file: UploadFile = File(...), db: Session = Depends(get_db),
                           user=Depends(current_user)):
     if not document_is_accessible(db, entity_type, entity_id, user):
         raise HTTPException(403, "Нет доступа к объекту, к которому прикрепляется документ")
@@ -430,7 +434,7 @@ async def upload_document(entity_type: str, entity_id: int, title: str,
     Path(settings.storage_dir, stored).write_bytes(content)
     doc = Document(title=title, original_name=file.filename or stored, stored_name=stored,
                    mime_type=mime_type, size_bytes=len(content), entity_type=entity_type,
-                   entity_id=entity_id, expires_at=expires_at, uploaded_by=user.id)
+                   entity_id=entity_id, document_group_id=document_group_id, expires_at=expires_at, uploaded_by=user.id)
     db.add(doc); db.flush()
     db.add(AuditLog(user_id=user.id, action="upload", entity_type="document", entity_id=doc.id))
     db.commit()
@@ -476,7 +480,7 @@ def download_document(document_id: int, db: Session = Depends(get_db),
 def list_documents(db: Session = Depends(get_db), user=Depends(require_permission("documents", "view"))):
     docs = db.query(Document).order_by(Document.created_at.desc()).all()
     docs = [d for d in docs if document_is_accessible(db, d.entity_type, d.entity_id, user)]
-    return [{"id": d.id, "title": d.title, "original_name": d.original_name, "entity_type": d.entity_type, "entity_id": d.entity_id, "expires_at": d.expires_at.isoformat() if d.expires_at else None, "created_at": d.created_at.isoformat()} for d in docs]
+    return [{"id": d.id, "title": d.title, "original_name": d.original_name, "entity_type": d.entity_type, "entity_id": d.entity_id, "document_group_id": d.document_group_id, "expires_at": d.expires_at.isoformat() if d.expires_at else None, "created_at": d.created_at.isoformat()} for d in docs]
 
 
 def notification_is_accessible(db: Session, notification: Notification, user) -> bool:

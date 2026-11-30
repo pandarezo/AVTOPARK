@@ -85,6 +85,7 @@ class Document(Base):
     size_bytes: Mapped[int] = mapped_column(Integer)
     entity_type: Mapped[str] = mapped_column(String(40), index=True)
     entity_id: Mapped[int] = mapped_column(Integer, index=True)
+    document_group_id: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
     expires_at: Mapped[date | None] = mapped_column(Date, nullable=True, index=True)
     uploaded_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
