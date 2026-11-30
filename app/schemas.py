@@ -20,6 +20,8 @@ class VehicleIn(BaseModel):
     make_model: str | None = None
     vehicle_type: str = "truck"
     vin: str | None = None
+    sts_series: str | None = None
+    sts_number: str | None = None
     organization_id: int
     note: str | None = None
 
