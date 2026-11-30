@@ -8,7 +8,7 @@ from sqlalchemy import inspect, text
 from .db import Base, engine, get_db, settings, SessionLocal
 from .models import Role, User, Document, AuditLog, Organization, Vehicle, Driver, DriverCard, Tachograph, SkziBlock, Notification, WarningRule
 from .security import hash_password, current_user, require_permission
-from .routers import auth, core
+from .routers import auth, core, trash
 from .version import APP_NAME, APP_VERSION, VERSION_DATE
 from .ocr import recognize_license
 import uuid
@@ -93,6 +93,7 @@ def bootstrap():
 bootstrap()
 app.include_router(auth.router)
 app.include_router(core.router)
+app.include_router(trash.router)
 app.mount("/static", StaticFiles(directory=str(Path(__file__).parent / "static")), name="static")
 
 @app.get("/app", response_class=HTMLResponse)
