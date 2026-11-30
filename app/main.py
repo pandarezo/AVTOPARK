@@ -36,6 +36,8 @@ def ensure_compat_schema():
             connection.execute(text("ALTER TABLE vehicles ADD COLUMN sts_series VARCHAR(10)"))
         if "sts_number" not in vehicle_columns:
             connection.execute(text("ALTER TABLE vehicles ADD COLUMN sts_number VARCHAR(20)"))
+        if "manufacture_year" not in vehicle_columns:
+            connection.execute(text("ALTER TABLE vehicles ADD COLUMN manufacture_year INTEGER"))
         notification_columns = {column["name"] for column in inspector.get_columns("notifications")}
         additions = {
             "entity_type": "VARCHAR(40)",
