@@ -11,6 +11,13 @@ class Organization(Base):
     note: Mapped[str | None] = mapped_column(Text, nullable=True)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
 
+class VehicleType(Base):
+    __tablename__ = "vehicle_types"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    code: Mapped[str] = mapped_column(String(40), unique=True, index=True)
+    name: Mapped[str] = mapped_column(String(100), unique=True)
+
+
 class Role(Base):
     __tablename__ = "roles"
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -38,6 +45,7 @@ class Vehicle(Base):
     vin: Mapped[str | None] = mapped_column(String(40), nullable=True)
     sts_series: Mapped[str | None] = mapped_column(String(10), nullable=True)
     sts_number: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    manufacture_year: Mapped[int | None] = mapped_column(Integer, nullable=True)
     organization_id: Mapped[int] = mapped_column(ForeignKey("organizations.id"), index=True)
     note: Mapped[str | None] = mapped_column(Text, nullable=True)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
