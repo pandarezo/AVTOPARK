@@ -2,7 +2,7 @@ from fastapi import APIRouter, Depends, HTTPException
 import uuid
 from sqlalchemy.orm import Session
 from ..db import get_db
-from ..models import Organization, Vehicle, VehicleType, VehicleMakeModel, Driver, DriverCard, Tachograph, SkziBlock, Notification, AuditLog, User
+from ..models import Organization, Vehicle, VehicleType, VehicleMakeModel, VehicleStatus, Driver, DriverCard, Tachograph, SkziBlock, Notification, AuditLog, User
 from ..schemas import OrganizationIn, OrganizationOut, VehicleTypeIn, VehicleTypeOut, VehicleIn, VehicleOut, DriverIn, DriverOut, CardIn, TachographIn, SkziBlockIn, SkziFailureIn, SkziResolveIn
 from ..security import require_permission
 
@@ -62,6 +62,58 @@ def ensure_vehicle_type_defaults(db: Session):
         if not db.query(VehicleType).filter_by(code=code).first():
             db.add(VehicleType(code=code, name=name))
     db.commit()
+
+DEFAULT_VEHICLE_STATUSES = ("Активен", "Продан", "Списан")
+
+
+def ensure_vehicle_status_defaults(db: Session):
+    existing = {item.name.casefold() for item in db.query(VehicleStatus).all()}
+    for name in DEFAULT_VEHICLE_STATUSES:
+        if name.casefold() not in existing:
+            db.add(VehicleStatus(name=name))
+    db.commit()
+
+
+@router.get("/vehicle-statuses")
+def list_vehicle_statuses(db: Session = Depends(get_db), user: User = Depends(require_permission("vehicles", "view"))):
+    ensure_vehicle_status_defaults(db)
+    return [{"id": item.id, "name": item.name} for item in db.query(VehicleStatus).order_by(VehicleStatus.name).all()]
+
+
+@router.post("/vehicle-statuses")
+def add_vehicle_status(data: VehicleTypeIn, db: Session = Depends(get_db), user: User = Depends(require_permission("vehicles", "create"))):
+    name = data.name.strip()
+    if not name:
+        raise HTTPException(400, "Введите название статуса автомобиля")
+    if db.query(VehicleStatus).filter(VehicleStatus.name.ilike(name)).first():
+        raise HTTPException(409, "Такой статус автомобиля уже существует")
+    obj = VehicleStatus(name=name)
+    db.add(obj)
+    db.flush()
+    db.add(AuditLog(user_id=user.id, action="create", entity_type="vehicle_status", entity_id=obj.id, details={"name": name}))
+    db.commit()
+    db.refresh(obj)
+    return {"id": obj.id, "name": obj.name}
+
+
+@router.put("/vehicle-statuses/{item_id}")
+def update_vehicle_status(item_id: int, data: VehicleTypeIn, db: Session = Depends(get_db), user: User = Depends(require_permission("vehicles", "update"))):
+    obj = db.get(VehicleStatus, item_id)
+    if not obj:
+        raise HTTPException(404, "Статус автомобиля не найден")
+    name = data.name.strip()
+    if not name:
+        raise HTTPException(400, "Введите название статуса автомобиля")
+    duplicate = db.query(VehicleStatus).filter(VehicleStatus.name.ilike(name), VehicleStatus.id != item_id).first()
+    if duplicate:
+        raise HTTPException(409, "Такой статус автомобиля уже существует")
+    old_name = obj.name
+    obj.name = name
+    db.query(Vehicle).filter(Vehicle.status == old_name).update({Vehicle.status: name}, synchronize_session=False)
+    db.add(AuditLog(user_id=user.id, action="update", entity_type="vehicle_status", entity_id=obj.id, details={"old_name": old_name, "name": name}))
+    db.commit()
+    db.refresh(obj)
+    return {"id": obj.id, "name": obj.name}
 
 
 @router.get("/vehicle-makes")
@@ -212,10 +264,9 @@ def update_driver(item_id: int, data: DriverIn, db: Session = Depends(get_db), u
     if not obj:
         raise HTTPException(404, "Водитель не найден")
     check_driver_access(user, obj)
-    check_organization_access(user, data.organization_id)
-    if data.organization_id is not None and not db.get(Organization, data.organization_id):
-        raise HTTPException(400, "Организация не найдена")
-    for key, value in data.model_dump().items():
+    driver_data = data.model_dump()
+    driver_data["organization_id"] = None
+    for key, value in driver_data.items():
         setattr(obj, key, value)
     if obj.organization_id is None:
         obj.created_by_user_id = user.id
@@ -235,9 +286,13 @@ def update_vehicle(item_id: int, data: VehicleIn, db: Session = Depends(get_db),
     if not db.get(Organization, data.organization_id):
         raise HTTPException(400, "Организация не найдена")
     ensure_vehicle_type_defaults(db)
+    ensure_vehicle_status_defaults(db)
     allowed_types = {item.code for item in db.query(VehicleType).all()}
     if data.vehicle_type not in allowed_types:
         raise HTTPException(400, "Неизвестный тип транспортного средства")
+    allowed_statuses = {item.name for item in db.query(VehicleStatus).all()}
+    if data.status not in allowed_statuses:
+        raise HTTPException(400, "Неизвестный статус автомобиля")
     for key, value in data.model_dump().items():
         setattr(obj, key, value)
     db.add(AuditLog(user_id=user.id, action="update", entity_type="vehicle", entity_id=obj.id))
@@ -256,9 +311,14 @@ def add_vehicle(data: VehicleIn, db: Session = Depends(get_db), user: User = Dep
     check_organization_access(user, data.organization_id)
     if not db.get(Organization, data.organization_id):
         raise HTTPException(400, "Организация не найдена")
+    ensure_vehicle_type_defaults(db)
+    ensure_vehicle_status_defaults(db)
     allowed_types = {item.code for item in db.query(VehicleType).all()}
     if data.vehicle_type not in allowed_types:
         raise HTTPException(400, "Неизвестный тип транспортного средства")
+    allowed_statuses = {item.name for item in db.query(VehicleStatus).all()}
+    if data.status not in allowed_statuses:
+        raise HTTPException(400, "Неизвестный статус автомобиля")
     obj = Vehicle(**data.model_dump())
     db.add(obj)
     db.flush()
@@ -278,10 +338,10 @@ def drivers(db: Session = Depends(get_db), user: User = Depends(require_permissi
 
 @router.post("/drivers", response_model=DriverOut)
 def add_driver(data: DriverIn, db: Session = Depends(get_db), user: User = Depends(require_permission("drivers", "create"))):
-    check_organization_access(user, data.organization_id)
-    if data.organization_id is not None and not db.get(Organization, data.organization_id):
-        raise HTTPException(400, "Организация не найдена")
-    obj = Driver(**data.model_dump(), created_by_user_id=user.id)
+    # Водители не закрепляются за организациями; область видимости определяется создавшим пользователем.
+    driver_data = data.model_dump()
+    driver_data["organization_id"] = None
+    obj = Driver(**driver_data, created_by_user_id=user.id)
     db.add(obj)
     db.flush()
     db.add(AuditLog(user_id=user.id, action="create", entity_type="driver", entity_id=obj.id))
