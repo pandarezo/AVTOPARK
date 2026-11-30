@@ -12,6 +12,7 @@ from .routers import auth, core, trash
 from .version import APP_NAME, APP_VERSION, VERSION_DATE
 from .ocr import recognize_license
 import uuid
+import hashlib
 import json
 import queue
 import threading
@@ -481,9 +482,35 @@ def download_document(document_id: int, db: Session = Depends(get_db),
 
 @app.get("/documents")
 def list_documents(db: Session = Depends(get_db), user=Depends(require_permission("documents", "view"))):
-    docs = db.query(Document).order_by(Document.created_at.desc()).all()
+    docs = db.query(Document).order_by(Document.created_at.asc(), Document.id.asc()).all()
     docs = [d for d in docs if document_is_accessible(db, d.entity_type, d.entity_id, user)]
-    return [{"id": d.id, "title": d.title, "original_name": d.original_name, "entity_type": d.entity_type, "entity_id": d.entity_id, "document_group_id": d.document_group_id, "expires_at": d.expires_at.isoformat() if d.expires_at else None, "created_at": d.created_at.isoformat()} for d in docs]
+    hashes = {}
+    duplicate_of = {}
+    for doc in docs:
+        path = Path(settings.storage_dir, doc.stored_name)
+        if not path.is_file():
+            continue
+        try:
+            digest = hashlib.sha256(path.read_bytes()).hexdigest()
+        except OSError:
+            continue
+        key = (doc.entity_type, doc.entity_id, digest)
+        if key in hashes:
+            duplicate_of[doc.id] = hashes[key]
+        else:
+            hashes[key] = doc.id
+    duplicate_counts = {}
+    for original_id in duplicate_of.values():
+        duplicate_counts[original_id] = duplicate_counts.get(original_id, 0) + 1
+    return [{
+        "id": d.id, "title": d.title, "original_name": d.original_name,
+        "entity_type": d.entity_type, "entity_id": d.entity_id,
+        "document_group_id": d.document_group_id,
+        "duplicate_of_id": duplicate_of.get(d.id),
+        "duplicate_count": duplicate_counts.get(d.id, 0),
+        "expires_at": d.expires_at.isoformat() if d.expires_at else None,
+        "created_at": d.created_at.isoformat()
+    } for d in docs]
 
 
 def notification_is_accessible(db: Session, notification: Notification, user) -> bool:
