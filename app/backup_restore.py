@@ -157,7 +157,7 @@ def restore_archive(db: Session, payload: bytes, storage_dir: str | Path, user_i
         id_maps: dict[str, dict[int, int]] = {table: {} for table in TABLES}
         counts = {}
         if mode == "replace":
-            for model in (Document, SkziBlock, DriverCard, WarningRule, Tachograph, Driver, Vehicle, Organization):
+            for model in (Document, SkziBlock, DriverCard, WarningRule, Tachograph, Driver, Vehicle, VehicleType, Organization):
                 db.execute(delete(model))
             db.execute(delete(Notification))
             db.execute(delete(AuditLog))
