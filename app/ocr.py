@@ -201,7 +201,6 @@ def _parse_sts(text: str):
     patterns = (
         r"(?<![А-ЯA-Z0-9])(\d{2})\s*([А-ЯA-Z]{2})\s*(?:№|N[OО]?|#)?\s*(\d{6})(?!\d)",
         r"(?<!\d)(\d{2})\s*(\d{2})\s*(?:№|N[OО]?|#)\s*(\d{6})(?!\d)",
-        r"(?<!\d)(\d{2})\s*(\d{2})\s+(\d{6})(?!\d)",
     )
     for pattern in patterns:
         match = re.search(pattern, compact)
