@@ -11,14 +11,14 @@ from sqlalchemy import delete, UniqueConstraint
 from sqlalchemy.orm import Session
 
 from .models import (
-    Organization, Vehicle, VehicleType, Driver, DriverCard, Tachograph, SkziBlock,
+    Organization, Vehicle, VehicleType, VehicleMakeModel, Driver, DriverCard, Tachograph, SkziBlock,
     Document, WarningRule, Notification, AuditLog,
 )
 
 FORMAT = "avtopark-data"
 FORMAT_VERSION = 1
 MODELS = [
-    Organization, VehicleType, Vehicle, Driver, DriverCard, Tachograph, SkziBlock,
+    Organization, VehicleType, VehicleMakeModel, Vehicle, Driver, DriverCard, Tachograph, SkziBlock,
     WarningRule, Document,
 ]
 TABLES = [m.__tablename__ for m in MODELS]
@@ -94,10 +94,13 @@ def inspect_archive(payload: bytes) -> dict:
             if manifest.get("format") != FORMAT or manifest.get("format_version") != FORMAT_VERSION:
                 raise ValueError("Неподдерживаемый формат или версия архива AVTOPARK")
             tables = manifest.get("tables")
-            if not isinstance(tables, dict) or set(tables) not in (set(TABLES), set(TABLES) - {"vehicle_types"}):
+            allowed_tables = set(TABLES)
+            legacy_optional = {"vehicle_types", "vehicle_makes"}
+            if not isinstance(tables, dict) or not (allowed_tables - legacy_optional).issubset(tables) or set(tables) - allowed_tables:
                 raise ValueError("Архив содержит неполный или неизвестный набор таблиц")
-            # Backward compatibility: older archives do not contain the editable vehicle type directory.
+            # Backward compatibility: older archives may not contain the editable vehicle directories.
             tables.setdefault("vehicle_types", [])
+            tables.setdefault("vehicle_makes", [])
             models = {model.__tablename__: model for model in MODELS}
             for table, rows in tables.items():
                 allowed_columns = {column.name for column in models[table].__table__.columns}
@@ -157,7 +160,7 @@ def restore_archive(db: Session, payload: bytes, storage_dir: str | Path, user_i
         id_maps: dict[str, dict[int, int]] = {table: {} for table in TABLES}
         counts = {}
         if mode == "replace":
-            for model in (Document, SkziBlock, DriverCard, WarningRule, Tachograph, Driver, Vehicle, VehicleType, Organization):
+            for model in (Document, SkziBlock, DriverCard, WarningRule, Tachograph, Driver, Vehicle, VehicleMakeModel, VehicleType, Organization):
                 db.execute(delete(model))
             db.execute(delete(Notification))
             db.execute(delete(AuditLog))
