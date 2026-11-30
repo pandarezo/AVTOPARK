@@ -231,7 +231,7 @@ def _parse_sts(text: str):
             owner = " ".join(collected).strip(" .,:;-") or None
             break
 
-    legal_form = r"\b(ООО|АО|ПАО|ОАО|ЗАО|МУП|ГУП|ФГУП|ИП|НКО|СПК|ССПК|КФХ|СХПК|СХПК|ТСЖ|ЖСК|ГСК)\b|ИНДИВИДУАЛЬНЫЙ\s+ПРЕДПРИНИМАТЕЛЬ|ПОТРЕБИТЕЛЬСКИЙ\s+КООПЕРАТИВ"
+    legal_form = r"\b(ООО|АО|ПАО|ОАО|ЗАО|МУП|ГУП|ФГУП|ИП|НКО|СПК|ССПК|КФХ|СХПК|ТСЖ|ЖСК|ГСК)\b|ИНДИВИДУАЛЬНЫЙ\s+ПРЕДПРИНИМАТЕЛЬ|ПОТРЕБИТЕЛЬСКИЙ\s+КООПЕРАТИВ"
     legal_entity = owner[:255] if owner and re.search(legal_form, owner, re.IGNORECASE) else None
     return {
         "sts_series": series,
