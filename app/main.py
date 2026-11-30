@@ -425,6 +425,46 @@ async def import_business_data(file: UploadFile = File(...), mode: str = "append
     return result
 
 
+@app.get("/documents/check-similar")
+def check_similar_document(entity_type: str, entity_id: int, title: str, original_name: str,
+                           size_bytes: int, expires_at: str | None = None,
+                           db: Session = Depends(get_db), user=Depends(require_permission("documents", "create"))):
+    if not document_is_accessible(db, entity_type, entity_id, user):
+        raise HTTPException(403, "Нет доступа к объекту, к которому прикрепляется документ")
+    try:
+        document_date = date.fromisoformat(expires_at) if expires_at else None
+    except ValueError:
+        raise HTTPException(400, "Некорректная дата документа")
+    matches = db.query(Document).filter(
+        Document.entity_type == entity_type,
+        Document.entity_id == entity_id,
+        Document.title == title,
+        Document.original_name == original_name,
+        Document.size_bytes == size_bytes,
+        Document.expires_at == document_date,
+    ).order_by(Document.created_at.desc()).limit(5).all()
+    return {"matches": [{
+        "id": d.id, "title": d.title, "original_name": d.original_name,
+        "mime_type": d.mime_type, "size_bytes": d.size_bytes,
+        "expires_at": d.expires_at.isoformat() if d.expires_at else None,
+        "created_at": d.created_at.isoformat(),
+    } for d in matches]}
+
+
+@app.get("/documents/{document_id}/preview")
+def preview_document(document_id: int, db: Session = Depends(get_db),
+                     user=Depends(require_permission("documents", "view"))):
+    doc = db.get(Document, document_id)
+    if not doc:
+        raise HTTPException(404, "Документ не найден")
+    if not document_is_accessible(db, doc.entity_type, doc.entity_id, user):
+        raise HTTPException(403, "Нет доступа к этому документу")
+    path = Path(settings.storage_dir, doc.stored_name)
+    if not path.is_file():
+        raise HTTPException(404, "Файл отсутствует в хранилище")
+    return FileResponse(path, media_type=doc.mime_type, headers={"Content-Disposition": "inline"})
+
+
 @app.post("/documents", dependencies=[Depends(require_permission("documents","create"))])
 async def upload_document(entity_type: str, entity_id: int, title: str,
                           expires_at: date | None = None, document_group_id: str | None = None,
@@ -512,6 +552,7 @@ def list_documents(db: Session = Depends(get_db), user=Depends(require_permissio
         "id": d.id, "title": d.title, "original_name": d.original_name,
         "entity_type": d.entity_type, "entity_id": d.entity_id,
         "document_group_id": d.document_group_id,
+        "mime_type": d.mime_type, "size_bytes": d.size_bytes,
         "duplicate_of_id": duplicate_of.get(d.id),
         "duplicate_count": duplicate_counts.get(d.id, 0),
         "expires_at": d.expires_at.isoformat() if d.expires_at else None,
