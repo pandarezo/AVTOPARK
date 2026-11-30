@@ -93,3 +93,57 @@ def recognize_license(content: bytes, suffix: str, progress_callback=None):
     if progress_callback:
         progress_callback({"stage": "Анализ распознанного текста", "progress": 95, "pages_total": total, "pages_processed": total})
     return result
+
+
+
+def _parse_sts(text: str):
+    normalized = text.replace("\r", "\n")
+    compact = re.sub(r"\s+", " ", normalized).upper()
+    series = number = None
+    # В СТС серия обычно состоит из двух цифр и двух букв, номер — из шести цифр.
+    match = re.search(r"(?<![А-ЯA-Z0-9])(\d{2})[ \-/]*([А-ЯA-Z]{2})[ \-/]*(\d{6})(?!\d)", compact)
+    if match:
+        latin_to_cyrillic = str.maketrans({
+            "A": "А", "B": "В", "C": "С", "E": "Е", "H": "Н",
+            "K": "К", "M": "М", "O": "О", "P": "Р", "T": "Т", "X": "Х"
+        })
+        series = match.group(1) + " " + match.group(2).translate(latin_to_cyrillic)
+        number = match.group(3)
+    else:
+        match = re.search(r"(?:СЕРИЯ|СЕР\.?)[^0-9]{0,8}(\d{2})[ \-/]*([А-ЯA-Z]{2}).{0,30}?(?:НОМЕР|№|N)[^0-9]{0,8}(\d{6})", compact)
+        if match:
+            series = match.group(1) + " " + match.group(2)
+            number = match.group(3)
+
+    lines = [re.sub(r"\s+", " ", line).strip(" :;,-") for line in normalized.splitlines()]
+    owner = None
+    for index, line in enumerate(lines):
+        if re.search(r"(СОБСТВЕННИК|ВЛАДЕЛЕЦ|НАИМЕНОВАНИЕ\s+СОБСТВЕННИКА)", line, re.IGNORECASE):
+            value = re.split(r"[:：]", line, maxsplit=1)
+            candidate = value[1].strip() if len(value) > 1 else ""
+            collected = [candidate] if candidate else []
+            for following in lines[index + 1:index + 4]:
+                if not following or re.search(r"(АДРЕС|МЕСТО\s+ЖИТЕЛЬСТВА|ОСОБЫЕ\s+ОТМЕТКИ|ГОСУДАРСТВЕННЫЙ\s+РЕГИСТРАЦИОННЫЙ|МАРКА|МОДЕЛЬ|VIN)", following, re.IGNORECASE):
+                    break
+                collected.append(following)
+            owner = " ".join(collected).strip(" .,:;-") or None
+            break
+    legal_entity = None
+    if owner and re.search(r"\b(ООО|АО|ПАО|ОАО|ЗАО|МУП|ГУП|ФГУП|ИП|НКО)\b|ИНДИВИДУАЛЬНЫЙ\s+ПРЕДПРИНИМАТЕЛЬ", owner, re.IGNORECASE):
+        legal_entity = owner[:255]
+    return {
+        "sts_series": series,
+        "sts_number": number,
+        "organization_name": legal_entity,
+        "recognized_owner": owner,
+    }
+
+
+def recognize_sts(content: bytes, suffix: str):
+    pages = _images_from_upload(content, suffix)
+    texts = [pytesseract.image_to_string(image, lang="rus+eng", config="--psm 6") for image in pages]
+    combined = "\n".join(texts)
+    result = _parse_sts(combined)
+    result["recognized_text"] = combined[:12000]
+    result["pages_processed"] = len(pages)
+    return result
