@@ -134,8 +134,9 @@ def _collect(db, entity_type, obj):
     if entity_type == "organization":
         linked = db.query(Vehicle).filter(Vehicle.organization_id == obj.id).count()
         linked += db.query(Driver).filter(Driver.organization_id == obj.id).count()
+        linked += db.query(Document).filter(Document.entity_type == "organization", Document.entity_id == obj.id).count()
         if linked:
-            raise HTTPException(409, "Нельзя удалить организацию: к ней привязаны автомобили или водители. Сначала переназначьте их.")
+            raise HTTPException(409, "Нельзя удалить организацию: к ней привязаны автомобили, водители или документы. Сначала переназначьте или удалите связанные записи.")
     elif entity_type == "driver":
         cards = db.query(DriverCard).filter(DriverCard.driver_id == obj.id).all()
         docs = _document_rows(db, [("driver", obj.id)] + [("card", x.id) for x in cards])
