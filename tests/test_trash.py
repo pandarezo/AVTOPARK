@@ -129,7 +129,7 @@ class TrashTests(unittest.TestCase):
         self.db.commit()
 
         result = move_to_trash("driver", driver.id, self.db, self.user)
-        replacement_driver = Driver(full_name="Другой водитель", organization_id=org.id, created_by_user_id=self.user.id)
+        replacement_driver = Driver(id=driver.id + 100, full_name="Другой водитель", organization_id=org.id, created_by_user_id=self.user.id)
         self.db.add(replacement_driver)
         self.db.flush()
         self.db.add(DriverCard(driver_id=replacement_driver.id, card_number="CARD-CONFLICT-001"))
