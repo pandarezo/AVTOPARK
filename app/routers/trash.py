@@ -47,6 +47,47 @@ def _can_delete(user, entity_type):
         raise HTTPException(403, "Недостаточно прав для удаления")
 
 
+
+def _check_scope(db, user, entity_type, obj):
+    if user.role.name == "Администратор":
+        return
+    scope = user.organization_scope or []
+    if entity_type == "organization":
+        allowed = obj.id in scope
+    elif entity_type == "driver":
+        allowed = (obj.organization_id in scope) if obj.organization_id is not None else obj.created_by_user_id == user.id
+    elif entity_type == "vehicle":
+        allowed = obj.organization_id in scope
+    elif entity_type == "card":
+        driver = db.get(Driver, obj.driver_id)
+        if not driver:
+            raise HTTPException(404, "Водитель для карты не найден")
+        _check_scope(db, user, "driver", driver)
+        return
+    elif entity_type == "tachograph":
+        vehicle = db.get(Vehicle, obj.vehicle_id) if obj.vehicle_id else None
+        allowed = bool(vehicle and vehicle.organization_id in scope)
+    elif entity_type == "skzi":
+        tach = db.get(Tachograph, obj.tachograph_id)
+        if not tach:
+            raise HTTPException(404, "Тахограф для блока СКЗИ не найден")
+        _check_scope(db, user, "tachograph", tach)
+        return
+    elif entity_type == "document":
+        owner_type = obj.entity_type
+        owner_model = ENTITY_MODELS.get(owner_type)
+        owner = db.get(owner_model, obj.entity_id) if owner_model else None
+        if not owner:
+            allowed = False
+        else:
+            _check_scope(db, user, owner_type, owner)
+            return
+    else:
+        allowed = False
+    if not allowed:
+        raise HTTPException(403, "Нет доступа к этой записи")
+
+
 def _retention_days(db):
     item = db.get(AppSetting, "trash_retention_days")
     if not item:
@@ -174,9 +215,7 @@ def move_to_trash(entity_type: str, entity_id: int, db: Session = Depends(get_db
     obj = db.get(model, entity_id)
     if not obj:
         raise HTTPException(404, "Запись не найдена")
-    if entity_type == "organization" and user.role.name != "Администратор":
-        if entity_id not in (user.organization_scope or []):
-            raise HTTPException(403, "Нет доступа к организации")
+    _check_scope(db, user, entity_type, obj)
     retention = _retention_days(db)
     batch_id = str(uuid4())
     now = datetime.utcnow()
