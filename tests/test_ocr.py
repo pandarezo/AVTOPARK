@@ -34,9 +34,9 @@ class DriverLicenseOcrParsingTests(unittest.TestCase):
 
     def test_extracts_numeric_sts_series_from_registration_number_line(self):
         result = _parse_sts(
-            "СВИДЕТЕЛЬСТВО О РЕГИСТРАЦИИ ТС\\n"
-            "99 02 № 013689\\n"
-            "СОБСТВЕННИК (владелец)\\nССПК АГРОМОЛ\\n"
+            "СВИДЕТЕЛЬСТВО О РЕГИСТРАЦИИ ТС\n"
+            "99 02 № 013689\n"
+            "СОБСТВЕННИК (владелец)\nССПК АГРОМОЛ\n"
             "Адрес: Чувашская Республика"
         )
         self.assertEqual(result["sts_series"], "99 02")
@@ -46,7 +46,7 @@ class DriverLicenseOcrParsingTests(unittest.TestCase):
 
     def test_extracts_letter_sts_series_and_cooperative_owner(self):
         result = _parse_sts(
-            "77 АА 123456\\nСобственник: СПК ПОЛЕ"
+            "77 АА 123456\nСобственник: СПК ПОЛЕ"
         )
         self.assertEqual(result["sts_series"], "77 АА")
         self.assertEqual(result["sts_number"], "123456")
