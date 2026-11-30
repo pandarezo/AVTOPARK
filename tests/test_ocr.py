@@ -57,7 +57,7 @@ class DriverLicenseOcrParsingTests(unittest.TestCase):
         from app.ocr import _crop_sts_regions
         page = Image.new("RGB", (1000, 1200), "white")
         draw = ImageDraw.Draw(page)
-        draw.rectangle((80, 60, 420, 560), fill=(235, 190, 205), outline="black", width=5)
+        draw.rectangle((80, 60, 420, 560), fill=(220, 180, 195), outline="black", width=5)
         draw.rectangle((560, 60, 900, 560), fill=(235, 190, 205), outline="black", width=5)
         regions = _crop_sts_regions(page)
         self.assertEqual(len(regions), 2)
