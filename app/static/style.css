@@ -44,3 +44,17 @@ label:has([required])::before{content:'* ';color:#d93025;font-weight:700}.inline
 .sts-preview-slot .document-preview-image{max-height:220px}
 .sts-preview-slot .document-preview-pdf{height:220px}
 @media(max-width:700px){.document-compare-grid,.existing-sts-grid{grid-template-columns:1fr}.document-compare-modal{padding:12px}.document-preview-pdf{height:320px}}
+
+
+
+/* Фото водителя: одна основная фотография и остальные в раскрывающемся списке */
+.driver-photo-upload{margin-top:14px;padding-top:12px;border-top:1px solid var(--border,#d8dee8)}
+.driver-photo-upload input[type=file]{display:block;margin-top:8px}
+.existing-driver-photos{margin-top:10px}
+.driver-photo-main{max-width:280px}
+.driver-photo-main .document-preview-image{width:100%;max-height:300px;object-fit:contain}
+.driver-photo-more{margin-top:10px}
+.driver-photo-more-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(120px,1fr));gap:10px;margin-top:10px}
+.driver-photo-thumb{min-width:0}
+.driver-photo-thumb .document-preview-image{width:100%;height:120px;object-fit:cover}
+.driver-photo-thumb .document-preview-unavailable{padding:8px}
