@@ -26,3 +26,21 @@ label:has([required])::before{content:'* ';color:#d93025;font-weight:700}.inline
 
 /* Inline actions stay attached to the related dropdown field. */
 .select-actions{display:flex;flex-wrap:wrap;gap:7px;margin-top:7px}.select-actions button{padding:7px 10px;font-size:11px}.required-star{color:#d93025;font-weight:800;margin-left:3px}
+
+
+
+/* Сравнение повторно загружаемых документов */
+.document-compare-overlay{position:fixed;inset:0;z-index:10000;background:rgba(15,23,42,.72);display:flex;align-items:center;justify-content:center;padding:18px;overflow:auto}
+.document-compare-modal{width:min(1100px,100%);max-height:95vh;overflow:auto;background:var(--panel,#fff);color:var(--text,#172033);border-radius:14px;padding:20px;box-shadow:0 20px 60px rgba(0,0,0,.3)}
+.document-compare-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;margin:16px 0}
+.document-compare-grid section,.existing-sts-item{min-width:0;border:1px solid var(--border,#d8dee8);border-radius:10px;padding:12px;display:flex;flex-direction:column;gap:8px}
+.document-compare-grid section small,.existing-sts-item small{color:var(--muted,#64748b);overflow-wrap:anywhere}
+.document-preview-image{display:block;max-width:100%;max-height:460px;object-fit:contain;margin:auto;background:#f3f4f6;border-radius:6px}
+.document-preview-pdf{width:100%;height:460px;border:0;background:#f3f4f6;border-radius:6px}
+.document-preview-unavailable{padding:24px;text-align:center;background:var(--surface,#f5f7fa);border-radius:6px}
+.existing-sts-documents{grid-column:1/-1;border-top:1px solid var(--border,#d8dee8);padding-top:14px;margin-top:6px}
+.existing-sts-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin-top:10px}
+.sts-preview-slot{min-height:80px;display:flex;align-items:center;justify-content:center}
+.sts-preview-slot .document-preview-image{max-height:220px}
+.sts-preview-slot .document-preview-pdf{height:220px}
+@media(max-width:700px){.document-compare-grid,.existing-sts-grid{grid-template-columns:1fr}.document-compare-modal{padding:12px}.document-preview-pdf{height:320px}}
