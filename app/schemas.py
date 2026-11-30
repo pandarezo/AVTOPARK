@@ -15,6 +15,14 @@ class OrganizationOut(OrganizationIn):
     is_active: bool
     model_config = ConfigDict(from_attributes=True)
 
+class VehicleTypeIn(BaseModel):
+    name: str
+
+class VehicleTypeOut(BaseModel):
+    code: str
+    name: str
+    model_config = ConfigDict(from_attributes=True)
+
 class VehicleIn(BaseModel):
     plate_number: str
     make_model: str | None = None
