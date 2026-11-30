@@ -11,3 +11,7 @@
 .brand small#brandVersion{display:block;margin-top:3px;font-size:11px;opacity:.78}
 
 .deadline-highlight{outline:2px solid var(--blue);outline-offset:-2px;background:#eef5ff!important;transition:background .2s}
+
+
+button.danger{border-color:#d77;background:#fff5f5;color:#a22}
+button.danger:hover{background:#ffe9e9}
