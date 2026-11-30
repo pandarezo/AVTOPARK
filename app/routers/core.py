@@ -66,6 +66,15 @@ def ensure_vehicle_type_defaults(db: Session):
 
 @router.get("/vehicle-makes")
 def list_vehicle_makes(db: Session = Depends(get_db), user: User = Depends(require_permission("vehicles", "view"))):
+    # Подхватываем ранее введённые вручную значения, чтобы они появились в справочнике.
+    existing_names = {item.name.casefold() for item in db.query(VehicleMakeModel).all()}
+    legacy_names = db.query(Vehicle.make_model).filter(Vehicle.make_model.is_not(None), Vehicle.make_model != "").distinct().all()
+    for (legacy_name,) in legacy_names:
+        name = legacy_name.strip()
+        if name and name.casefold() not in existing_names:
+            db.add(VehicleMakeModel(name=name))
+            existing_names.add(name.casefold())
+    db.commit()
     return [{"id": item.id, "name": item.name} for item in db.query(VehicleMakeModel).order_by(VehicleMakeModel.name).all()]
 
 
