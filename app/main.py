@@ -47,6 +47,9 @@ def ensure_compat_schema():
             connection.execute(text("ALTER TABLE vehicles ADD COLUMN manufacture_year INTEGER"))
         if "status" not in vehicle_columns:
             connection.execute(text("ALTER TABLE vehicles ADD COLUMN status VARCHAR(80) NOT NULL DEFAULT 'Активен'"))
+        status_columns = {column["name"] for column in inspector.get_columns("vehicle_statuses")}
+        if "is_default" not in status_columns:
+            connection.execute(text("ALTER TABLE vehicle_statuses ADD COLUMN is_default BOOLEAN NOT NULL DEFAULT FALSE"))
         notification_columns = {column["name"] for column in inspector.get_columns("notifications")}
         additions = {
             "entity_type": "VARCHAR(40)",
