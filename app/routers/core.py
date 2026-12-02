@@ -169,7 +169,7 @@ def update_vehicle_make(item_id: int, data: VehicleTypeIn, db: Session = Depends
     db.add(AuditLog(user_id=user.id, action="update", entity_type="vehicle_make", entity_id=obj.id, details={"old_name": old_name, "name": name}))
     db.commit()
     db.refresh(obj)
-    return {"id": obj.id, "name": obj.name, "is_default": obj.is_default}
+    return {"id": obj.id, "name": obj.name}
 
 
 @router.get("/vehicle-types", response_model=list[VehicleTypeOut])
