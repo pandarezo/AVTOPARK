@@ -63,7 +63,7 @@ class Vehicle(Base):
     organization_id: Mapped[int | None] = mapped_column(ForeignKey("organizations.id"), index=True, nullable=True)
     note: Mapped[str | None] = mapped_column(Text, nullable=True)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
-    organization: Mapped[Organization] = relationship()
+    organization: Mapped[Organization | None] = relationship()
 
 class Driver(Base):
     __tablename__ = "drivers"
