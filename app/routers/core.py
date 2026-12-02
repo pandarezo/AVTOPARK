@@ -283,13 +283,14 @@ def update_vehicle(item_id: int, data: VehicleIn, db: Session = Depends(get_db),
     if not obj:
         raise HTTPException(404, "Автомобиль не найден")
     check_organization_access(user, obj.organization_id)
-    check_organization_access(user, data.organization_id)
-    if not db.get(Organization, data.organization_id):
-        raise HTTPException(400, "Организация не найдена")
+    if data.organization_id is not None:
+        check_organization_access(user, data.organization_id)
+        if not db.get(Organization, data.organization_id):
+            raise HTTPException(400, "Организация не найдена")
     ensure_vehicle_type_defaults(db)
     ensure_vehicle_status_defaults(db)
     allowed_types = {item.code for item in db.query(VehicleType).all()}
-    if data.vehicle_type not in allowed_types:
+    if data.vehicle_type is not None and data.vehicle_type not in allowed_types:
         raise HTTPException(400, "Неизвестный тип транспортного средства")
     allowed_statuses = {item.name for item in db.query(VehicleStatus).all()}
     if data.status not in allowed_statuses:
