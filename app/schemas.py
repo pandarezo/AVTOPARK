@@ -26,13 +26,13 @@ class VehicleTypeOut(BaseModel):
 class VehicleIn(BaseModel):
     plate_number: str
     make_model: str | None = None
-    vehicle_type: str = "truck"
+    vehicle_type: str | None = None
     vin: str | None = None
     sts_series: str | None = None
     sts_number: str | None = None
     manufacture_year: int | None = None
     status: str = "Активен"
-    organization_id: int
+    organization_id: int | None = None
     note: str | None = None
 
 class VehicleOut(VehicleIn):
