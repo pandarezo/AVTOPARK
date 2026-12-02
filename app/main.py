@@ -41,6 +41,9 @@ def ensure_compat_schema():
             organization_column = next((column for column in inspector.get_columns("vehicles") if column["name"] == "organization_id"), None)
             if organization_column and not organization_column.get("nullable", True):
                 connection.execute(text("ALTER TABLE vehicles ALTER COLUMN organization_id DROP NOT NULL"))
+            vehicle_type_column = next((column for column in inspector.get_columns("vehicles") if column["name"] == "vehicle_type"), None)
+            if vehicle_type_column and not vehicle_type_column.get("nullable", True):
+                connection.execute(text("ALTER TABLE vehicles ALTER COLUMN vehicle_type DROP NOT NULL"))
         if "vehicle_type" not in vehicle_columns:
             connection.execute(text("ALTER TABLE vehicles ADD COLUMN vehicle_type VARCHAR(40) DEFAULT 'truck'"))
         if "sts_series" not in vehicle_columns:
