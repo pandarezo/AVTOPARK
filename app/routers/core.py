@@ -321,7 +321,7 @@ def add_vehicle(data: VehicleIn, db: Session = Depends(get_db), user: User = Dep
     ensure_vehicle_type_defaults(db)
     ensure_vehicle_status_defaults(db)
     allowed_types = {item.code for item in db.query(VehicleType).all()}
-    if data.vehicle_type not in allowed_types:
+    if data.vehicle_type is not None and data.vehicle_type not in allowed_types:
         raise HTTPException(400, "Неизвестный тип транспортного средства")
     allowed_statuses = {item.name for item in db.query(VehicleStatus).all()}
     if data.status not in allowed_statuses:
